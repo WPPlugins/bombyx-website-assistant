@@ -1,0 +1,52 @@
+{
+  "apiVersion": 3,
+  "name": "bombyx/website-assistant",
+  "title": "Bombyx Website Assistant",
+  "category": "widgets",
+  "icon": "format-chat",
+  "description": "Help visitors get answers from your Bombyx Website Assistant on this page.",
+  "textdomain": "bombyx-website-assistant",
+  "version": "1.0.146",
+  "attributes": {
+    "widthPreset": {
+      "type": "string",
+      "default": "default"
+    },
+    "customWidth": {
+      "type": "string",
+      "default": ""
+    },
+    "align": {
+      "type": "string",
+      "default": "center"
+    },
+    "padding": {
+      "type": "number"
+    },
+    "minHeight": {
+      "type": "number"
+    },
+    "cornerStyle": {
+      "type": "string",
+      "default": ""
+    },
+    "accentColor": {
+      "type": "string",
+      "default": ""
+    },
+    "accentTextColor": {
+      "type": "string",
+      "default": ""
+    },
+    "backgroundColor": {
+      "type": "string",
+      "default": ""
+    },
+    "textColor": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "editorScript": "file:./build/block.js",
+  "style": "file:./assets/frontend.css"
+}

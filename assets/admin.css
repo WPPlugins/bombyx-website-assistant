@@ -1,0 +1,468 @@
+.bombyx-color-control {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .bombyx-color-control__hex {
+                max-width: 120px;
+            }
+
+            .bombyx-shortcode-control {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px;
+                align-items: center;
+            }
+
+            .bombyx-shortcode-display {
+                display: inline-flex;
+                align-items: center;
+                min-height: 30px;
+                max-width: 520px;
+                padding: 0 10px;
+                border: 1px solid #dcdcde;
+                border-radius: 4px;
+                background: #f6f7f7;
+                color: #1d2327;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+
+            .bombyx-service-disclosure {
+                margin-top: 24px;
+            }
+
+            .bombyx-settings-tabs {
+                margin-top: 20px;
+            }
+
+            .bombyx-settings-layout {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+                gap: 28px;
+                align-items: start;
+                max-width: 1160px;
+            }
+
+            .bombyx-settings-layout__fields {
+                min-width: 0;
+            }
+
+            .bombyx-settings-layout__preview {
+                position: sticky;
+                top: 48px;
+            }
+
+            .bombyx-settings-layout .form-table {
+                margin-top: 8px;
+            }
+
+            .bombyx-activation-card {
+                display: grid;
+                grid-template-columns: minmax(220px, 1fr) minmax(320px, 1.6fr);
+                gap: 28px;
+                max-width: 980px;
+                margin-top: 0;
+                padding: 26px 16px;
+                border: 1px solid #dcdcde;
+                border-top: 0;
+                background: #ffffff;
+            }
+
+            .bombyx-activation-card h2 {
+                margin-top: 0;
+            }
+
+            .bombyx-key-control {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .bombyx-key-control input[type="password"],
+            .bombyx-key-control input[type="text"] {
+                flex: 1 1 340px;
+                max-width: 520px;
+            }
+
+            .bombyx-activation-status {
+                margin-top: 20px;
+                padding: 14px 16px;
+                border-left: 4px solid #d63638;
+                background: #fff7f7;
+            }
+
+            .bombyx-activation-status--active {
+                border-left-color: #00a32a;
+                background: #f0fff4;
+            }
+
+            .bombyx-training-source-card {
+                max-width: 980px;
+                margin-top: 20px;
+                padding: 18px 16px;
+                border: 1px solid #dcdcde;
+                background: #ffffff;
+            }
+
+            .bombyx-training-source-card h2 {
+                margin: 0;
+            }
+
+            .bombyx-training-source-card__header p {
+                max-width: 720px;
+                margin-bottom: 16px;
+            }
+
+            .bombyx-training-source-table td,
+            .bombyx-training-source-table th {
+                vertical-align: middle;
+            }
+
+            .bombyx-training-source-status {
+                display: inline-block;
+                padding: 2px 8px;
+                border-radius: 999px;
+                font-size: 12px;
+                font-weight: 600;
+                line-height: 1.6;
+            }
+
+            .bombyx-training-source-status--ready {
+                background: #edfaef;
+                color: #116329;
+            }
+
+            .bombyx-training-source-status--excluded {
+                background: #fcf0f1;
+                color: #8a2424;
+            }
+
+            .bombyx-inline-notice {
+                display: inline-block;
+                margin: 0;
+                padding: 8px 12px;
+            }
+
+            .bombyx-settings-preview {
+                max-width: 420px;
+                margin-top: 0;
+                padding: 16px;
+                border: 1px solid #dcdcde;
+                background: #ffffff;
+            }
+
+            .bombyx-settings-preview__stage {
+                margin-top: 12px;
+                padding: 18px;
+                border: 1px solid #dcdcde;
+                background: #f6f7f7;
+            }
+
+            .bombyx-settings-preview__launcher-wrap {
+                display: flex;
+                justify-content: flex-end;
+                align-items: center;
+                gap: 12px;
+                min-height: 74px;
+                margin-bottom: 18px;
+                padding: 14px;
+                border: 1px dashed #c3c4c7;
+                background: #ffffff;
+            }
+
+            .bombyx-settings-preview__launcher-wrap span {
+                margin-right: auto;
+                color: #646970;
+                font-size: 12px;
+                font-weight: 600;
+            }
+
+            .bombyx-settings-preview__launcher {
+                border: 0;
+                border-radius: 999px;
+                background: #0e756b;
+                color: #ffffff;
+                padding: 13px 18px;
+                box-shadow: 0 10px 30px rgba(15, 23, 42, .25);
+                cursor: default;
+            }
+
+            .bombyx-settings-preview__modal {
+                width: min(390px, 100%);
+                height: 560px;
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
+                border: 1px solid #d1d5db;
+                border-radius: 16px;
+                background: #ffffff;
+                color: #111827;
+                box-shadow: 0 18px 42px rgba(15, 23, 42, .18);
+                font: 14px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            }
+
+            .bombyx-settings-preview__header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                padding: 15px 16px;
+                background: #0e756b;
+                color: #ffffff;
+            }
+
+            .bombyx-settings-preview__header strong {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .bombyx-settings-preview__window-controls {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .bombyx-settings-preview__icon-button {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 38px;
+                height: 38px;
+                padding: 0;
+                border: 0;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, .16);
+                color: #ffffff;
+            }
+
+            .bombyx-settings-preview__icon-button svg {
+                width: 18px;
+                height: 18px;
+                fill: none;
+                stroke: currentColor;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+                stroke-width: 2.2;
+            }
+
+            .bombyx-settings-preview__footer-meta {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                min-width: 0;
+                white-space: nowrap;
+            }
+
+            .bombyx-settings-preview__disclosure {
+                flex: 1 1 auto;
+                min-width: 0;
+                color: #667085;
+                font-size: 11px;
+                line-height: 1.35;
+            }
+
+            .bombyx-settings-preview__messages {
+                flex: 1;
+                overflow: auto;
+                padding: 16px;
+                background: #f8fafc;
+            }
+
+            .bombyx-settings-preview__bubble {
+                width: fit-content;
+                max-width: 88%;
+                margin: 0 0 10px;
+                padding: 10px 12px;
+                border: 1px solid #e5e7eb;
+                border-radius: 12px;
+                background: #ffffff;
+            }
+
+            .bombyx-settings-preview__working-bubble {
+                min-width: min(100%, 260px);
+            }
+
+            .bombyx-settings-preview__working-row {
+                display: flex;
+                align-items: center;
+                gap: 9px;
+            }
+
+            .bombyx-settings-preview__working-indicator {
+                display: inline-flex;
+                flex: 0 0 auto;
+                gap: 3px;
+                color: var(--bombyx-preview-accent, #0e756b);
+            }
+
+            .bombyx-settings-preview__working-dot {
+                width: 5px;
+                height: 5px;
+                border-radius: 999px;
+                background: currentColor;
+                opacity: .35;
+                animation: bombyx-settings-preview-working-pulse 1.2s ease-in-out infinite;
+            }
+
+            .bombyx-settings-preview__working-dot:nth-child(2) {
+                animation-delay: .15s;
+            }
+
+            .bombyx-settings-preview__working-dot:nth-child(3) {
+                animation-delay: .3s;
+            }
+
+            .bombyx-settings-preview__working-copy {
+                display: grid;
+                gap: 3px;
+                min-width: 0;
+            }
+
+            .bombyx-settings-preview__working-status {
+                color: #0f172a;
+                font-weight: 600;
+            }
+
+            .bombyx-settings-preview__working-subline {
+                color: #64748b;
+                font-size: 12px;
+                line-height: 1.45;
+            }
+
+            .bombyx-settings-preview__working-subline[hidden] {
+                display: none;
+            }
+
+            @keyframes bombyx-settings-preview-working-pulse {
+                0%, 100% { opacity: .35; }
+                50% { opacity: 1; }
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                .bombyx-settings-preview__working-dot {
+                    animation: none;
+                    opacity: .7;
+                }
+            }
+
+            .bombyx-settings-preview__answer p {
+                margin: 0 0 10px;
+            }
+
+            .bombyx-settings-preview__answer p:last-child,
+            .bombyx-settings-preview__answer ul:last-child {
+                margin-bottom: 0;
+            }
+
+            .bombyx-settings-preview__answer ul {
+                margin: 0 0 10px;
+                padding-left: 18px;
+            }
+
+            .bombyx-settings-preview__answer li + li {
+                margin-top: 5px;
+            }
+
+            .bombyx-settings-preview__bubble--user {
+                margin-left: auto;
+                background: #0e756b;
+                color: #ffffff;
+                border-color: #0e756b;
+            }
+
+            .bombyx-settings-preview__feedback {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                margin-top: 10px;
+            }
+
+            .bombyx-settings-preview__feedback button {
+                width: 30px;
+                height: 30px;
+                border: 0;
+                border-radius: 8px;
+                background: transparent;
+                color: #475569;
+                padding: 0;
+                font: 18px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+            }
+
+            .bombyx-settings-preview__form {
+                display: grid;
+                grid-template-columns: 1fr auto;
+                align-items: end;
+                gap: 8px;
+                padding: 12px;
+                border-top: 1px solid #e5e7eb;
+                background: #ffffff;
+            }
+
+            .bombyx-settings-preview__form textarea {
+                min-width: 0;
+                min-height: 58px;
+                max-height: 112px;
+                border: 1px solid #cbd5e1;
+                border-radius: 8px;
+                padding: 9px 10px;
+                color: #64748b;
+                font: inherit;
+                line-height: 1.4;
+                resize: none;
+                overflow-y: hidden;
+            }
+
+            .bombyx-settings-preview__form button {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                align-self: end;
+                width: 36px;
+                height: 36px;
+                border: 0;
+                border-radius: 999px;
+                background: #0e756b;
+                color: #ffffff;
+                padding: 0;
+                font: 600 13px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            }
+
+            .bombyx-settings-preview__form button svg {
+                width: 18px;
+                height: 18px;
+                fill: none;
+                stroke: currentColor;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+                stroke-width: 2.5;
+            }
+
+            .bombyx-settings-preview__form small {
+                flex: 0 1 auto;
+                color: #64748b;
+                font-size: 11px;
+                line-height: 1.35;
+                white-space: nowrap;
+            }
+
+            @media (max-width: 1100px) {
+                .bombyx-settings-layout {
+                    grid-template-columns: 1fr;
+                }
+
+                .bombyx-settings-layout__preview {
+                    position: static;
+                }
+
+                .bombyx-settings-preview {
+                    max-width: 760px;
+                }
+            }
