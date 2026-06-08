@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.146
+ * Version: 1.0.147
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,7 +18,7 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.146';
+    private const VERSION = '1.0.147';
 
     private const SETTINGS_SCHEMA_VERSION = 7;
 
@@ -997,6 +997,8 @@ final class Bombyx_Website_Assistant
     {
         $items = $sources['items'] ?? [];
         $error = (string) ($sources['error'] ?? '');
+        $detail = (string) ($sources['detail'] ?? '');
+        $cached = ! empty($sources['cached']);
         ?>
         <div class="bombyx-training-source-card">
             <div class="bombyx-training-source-card__header">
@@ -1009,9 +1011,16 @@ final class Bombyx_Website_Assistant
                 <p class="description"><?php echo esc_html__('Verify your Bombyx widget key before viewing scanned Training materials.', 'bombyx-website-assistant'); ?></p>
             <?php } elseif ($error !== '') { ?>
                 <p class="notice notice-warning inline bombyx-inline-notice"><?php echo esc_html($error); ?></p>
-            <?php } elseif (empty($items)) { ?>
+                <?php if ($detail !== '') { ?>
+                    <p class="description"><?php echo esc_html($detail); ?></p>
+                <?php } ?>
+                <?php if ($cached) { ?>
+                    <p class="description"><?php echo esc_html__('Showing the last loaded list. Live refresh failed.', 'bombyx-website-assistant'); ?></p>
+                <?php } ?>
+            <?php } ?>
+            <?php if ($is_active && empty($items)) { ?>
                 <p class="description"><?php echo esc_html__('No scanned WordPress pages or posts are in Training yet. Run an update check to add public pages and posts Bombyx can use.', 'bombyx-website-assistant'); ?></p>
-            <?php } else { ?>
+            <?php } elseif ($is_active && ! empty($items)) { ?>
                 <table class="widefat striped bombyx-training-source-table">
                     <thead>
                         <tr>
@@ -3599,6 +3608,29 @@ final class Bombyx_Website_Assistant
             return ['items' => [], 'error' => ''];
         }
 
+        $site_url = home_url('/');
+        $path = '/api/widget/'.$key.'/site-scan-sources';
+        $body = wp_json_encode([
+            'site_url' => $site_url,
+        ]);
+
+        if (! is_string($body)) {
+            return ['items' => [], 'error' => ''];
+        }
+
+        $timestamp = (string) time();
+        $nonce = wp_generate_uuid4();
+        $signature = hash_hmac('sha256', implode("\n", [
+            $timestamp,
+            $nonce,
+            'POST',
+            $path,
+            $body,
+            $key,
+            $site_url,
+        ]), (string) $settings['site_scan_secret']);
+        $cache_key = $this->site_scan_sources_cache_key($key);
+
         $response = wp_remote_post(
             self::API_BASE.rawurlencode($key).'/site-scan-sources',
             [
@@ -3606,36 +3638,107 @@ final class Bombyx_Website_Assistant
                 'headers' => [
                     'Accept' => 'application/json',
                     'Content-Type' => 'application/json',
+                    'X-Bombyx-Timestamp' => $timestamp,
+                    'X-Bombyx-Nonce' => $nonce,
+                    'X-Bombyx-Signature' => $signature,
                     'User-Agent' => 'Bombyx Website Assistant WordPress Plugin/'.self::VERSION.'; '.home_url('/'),
                 ],
-                'body' => wp_json_encode([
-                    'site_url' => home_url('/'),
-                    'site_scan_secret' => (string) $settings['site_scan_secret'],
-                ]),
+                'body' => $body,
             ]
         );
 
         if (is_wp_error($response)) {
-            return [
-                'items' => [],
-                'error' => __('Could not load scanned Training materials right now.', 'bombyx-website-assistant'),
-            ];
+            return $this->site_scan_sources_failure($cache_key, $this->safe_site_scan_transport_detail($response));
         }
 
         $status = (int) wp_remote_retrieve_response_code($response);
-        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        $response_body = (string) wp_remote_retrieve_body($response);
+        $decoded = json_decode($response_body, true);
 
-        if ($status < 200 || $status >= 300 || ! is_array($body) || empty($body['ok']) || ! isset($body['sources']) || ! is_array($body['sources'])) {
-            return [
-                'items' => [],
-                'error' => __('Could not load scanned Training materials right now.', 'bombyx-website-assistant'),
-            ];
+        if ($status < 200 || $status >= 300) {
+            return $this->site_scan_sources_failure($cache_key, $this->safe_site_scan_response_detail($status, is_array($decoded) ? $decoded : []));
         }
 
+        if (! is_array($decoded) || empty($decoded['ok']) || ! isset($decoded['sources']) || ! is_array($decoded['sources'])) {
+            return $this->site_scan_sources_failure($cache_key, $this->safe_site_scan_response_detail($status, is_array($decoded) ? $decoded : []));
+        }
+
+        $sources = array_values(array_filter($decoded['sources'], 'is_array'));
+        set_transient($cache_key, $sources, 5 * MINUTE_IN_SECONDS);
+
         return [
-            'items' => array_values(array_filter($body['sources'], 'is_array')),
+            'items' => $sources,
             'error' => '',
         ];
+    }
+
+    private function site_scan_sources_failure(string $cache_key, string $detail): array
+    {
+        $items = get_transient($cache_key);
+
+        return [
+            'items' => is_array($items) ? array_values(array_filter($items, 'is_array')) : [],
+            'error' => __('Could not load scanned Training materials right now.', 'bombyx-website-assistant'),
+            'detail' => $detail,
+            'cached' => is_array($items) && ! empty($items),
+        ];
+    }
+
+    private function site_scan_sources_cache_key(string $key): string
+    {
+        $host = (string) wp_parse_url(home_url('/'), PHP_URL_HOST);
+        $normalized_host = strtolower($host !== '' ? $host : home_url('/'));
+
+        return 'bombyx_site_scan_sources_'.md5($key.'|'.$normalized_host);
+    }
+
+    private function safe_site_scan_transport_detail(WP_Error $error): string
+    {
+        return $this->limit_site_scan_detail(sprintf(
+            /* translators: %s: safe WordPress transport error message. */
+            __('Transport: %s', 'bombyx-website-assistant'),
+            sanitize_text_field($error->get_error_message())
+        ));
+    }
+
+    private function safe_site_scan_response_detail(int $status, array $body): string
+    {
+        $parts = [
+            sprintf(
+                /* translators: %d: HTTP status code. */
+                __('Status: %d.', 'bombyx-website-assistant'),
+                $status
+            ),
+        ];
+        $code = isset($body['code']) && is_scalar($body['code']) ? sanitize_key((string) $body['code']) : '';
+        $message = isset($body['message']) && is_scalar($body['message']) ? sanitize_text_field((string) $body['message']) : '';
+
+        if ($code !== '') {
+            $parts[] = sprintf(
+                /* translators: %s: safe backend error code. */
+                __('Code: %s.', 'bombyx-website-assistant'),
+                $code
+            );
+        }
+
+        if ($message !== '') {
+            $parts[] = $message;
+        }
+
+        return $this->limit_site_scan_detail(implode(' ', $parts));
+    }
+
+    private function limit_site_scan_detail(string $detail): string
+    {
+        $detail = wp_strip_all_tags($detail, true);
+        $detail = preg_replace('/\s+/', ' ', $detail);
+        $detail = is_string($detail) ? trim($detail) : '';
+
+        if (function_exists('mb_substr')) {
+            return mb_substr($detail, 0, 240);
+        }
+
+        return substr($detail, 0, 240);
     }
 
     private function current_singular_has_assistant(): bool
