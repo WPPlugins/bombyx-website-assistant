@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.147
+ * Version: 1.0.148
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,7 +18,7 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.147';
+    private const VERSION = '1.0.148';
 
     private const SETTINGS_SCHEMA_VERSION = 7;
 
@@ -413,7 +413,7 @@ final class Bombyx_Website_Assistant
         $key_verified = $entitlement['key_verified'] ?? null;
         $needs_turn_on = $entitlement['needs_turn_on'] ?? null;
 
-        return [
+        $sanitized = [
             'enabled' => '1',
             'global_bubble' => ! empty($input['global_bubble']) ? '1' : '0',
             'chat_window_size' => $this->sanitize_window_size((string) ($input['chat_window_size'] ?? 'comfortable')),
@@ -453,6 +453,9 @@ final class Bombyx_Website_Assistant
             'assistant_url' => esc_url_raw((string) ($entitlement['assistant_url'] ?? $settings['assistant_url'])),
             'site_scan_enabled' => array_key_exists('site_scan_enabled', $input) ? (! empty($input['site_scan_enabled']) ? '1' : '0') : (string) $settings['site_scan_enabled'],
             'site_scan_secret' => array_key_exists('site_scan_secret', $input) ? sanitize_text_field((string) $input['site_scan_secret']) : (string) $settings['site_scan_secret'],
+            'site_scan_connection_status' => sanitize_key((string) ($settings['site_scan_connection_status'] ?? '')),
+            'site_scan_connection_message' => sanitize_text_field((string) ($settings['site_scan_connection_message'] ?? '')),
+            'site_scan_connection_checked_at' => sanitize_text_field((string) ($settings['site_scan_connection_checked_at'] ?? '')),
             'site_scan_include_pages' => array_key_exists('site_scan_include_pages', $input) ? (! empty($input['site_scan_include_pages']) ? '1' : '0') : (string) $settings['site_scan_include_pages'],
             'site_scan_include_posts' => array_key_exists('site_scan_include_posts', $input) ? (! empty($input['site_scan_include_posts']) ? '1' : '0') : (string) $settings['site_scan_include_posts'],
             'site_scan_max_items' => array_key_exists('site_scan_max_items', $input) ? (string) $this->sanitize_int_setting($input['site_scan_max_items'] ?? null, 10, 1, 50) : (string) $settings['site_scan_max_items'],
@@ -461,6 +464,12 @@ final class Bombyx_Website_Assistant
             'last_site_scan_run_id' => array_key_exists('last_site_scan_run_id', $input) ? sanitize_text_field((string) $input['last_site_scan_run_id']) : (string) $settings['last_site_scan_run_id'],
             'settings_schema_version' => (string) self::SETTINGS_SCHEMA_VERSION,
         ];
+
+        if ($key !== '' && $entitlement) {
+            $sanitized = $this->apply_widget_status_to_settings($sanitized, $entitlement, $key);
+        }
+
+        return $sanitized;
     }
 
     public function render_settings_page(): void
@@ -574,6 +583,10 @@ final class Bombyx_Website_Assistant
             $settings['organization_name'] = '';
             $settings['organization_url'] = '';
             $settings['assistant_url'] = '';
+            $settings['site_scan_secret'] = '';
+            $settings['site_scan_connection_status'] = '';
+            $settings['site_scan_connection_message'] = '';
+            $settings['site_scan_connection_checked_at'] = '';
             update_option(self::OPTION, $settings);
             $this->redirect_after_verify('invalid');
         }
@@ -590,26 +603,26 @@ final class Bombyx_Website_Assistant
             $settings['organization_name'] = '';
             $settings['organization_url'] = '';
             $settings['assistant_url'] = '';
+            $settings['site_scan_secret'] = '';
+            $settings['site_scan_connection_status'] = '';
+            $settings['site_scan_connection_message'] = '';
+            $settings['site_scan_connection_checked_at'] = '';
             update_option(self::OPTION, $settings);
             $this->redirect_after_verify('missing');
         }
 
         $status = $this->fetch_widget_status($key, true);
+        $previous_key = $this->extract_widget_key((string) ($settings['widget_key'] ?? ''));
 
-        $settings['widget_key'] = $key;
-        $settings['activation_status'] = $status && $status['valid'] ? 'active' : 'inactive';
-        $settings['key_verified'] = $status && $status['key_verified'] ? '1' : '0';
-        $settings['needs_turn_on'] = $status && $status['needs_turn_on'] ? '1' : '0';
-        $settings['activation_checked_at'] = gmdate('c');
-        $settings['entitlement_checked_at'] = gmdate('c');
-        $settings['entitlement_message'] = sanitize_text_field((string) ($status['message'] ?? __('Unable to verify this key right now.', 'bombyx-website-assistant')));
-        $settings['organization_id'] = sanitize_text_field((string) ($status['organization_id'] ?? ''));
-        $settings['organization_name'] = sanitize_text_field((string) ($status['organization_name'] ?? ''));
-        $settings['organization_url'] = esc_url_raw((string) ($status['organization_url'] ?? ''));
-        $settings['assistant_url'] = esc_url_raw((string) ($status['assistant_url'] ?? ''));
-        if (! empty($status['site_scan_secret'])) {
-            $settings['site_scan_secret'] = sanitize_text_field((string) $status['site_scan_secret']);
+        if ($previous_key !== '' && ! hash_equals($previous_key, $key)) {
+            $this->clear_site_scan_sources_cache($previous_key);
+            $settings['site_scan_secret'] = '';
+            $settings['site_scan_connection_status'] = '';
+            $settings['site_scan_connection_message'] = '';
+            $settings['site_scan_connection_checked_at'] = '';
         }
+
+        $settings = $this->apply_widget_status_to_settings($settings, $status, $key);
 
         update_option(self::OPTION, $settings);
         $this->redirect_after_verify($settings['activation_status'] === 'active' ? 'active' : ($settings['needs_turn_on'] === '1' ? 'needs_activation' : ($settings['key_verified'] === '1' ? 'needs_settings' : 'invalid')));
@@ -630,18 +643,14 @@ final class Bombyx_Website_Assistant
             $this->redirect_after_scan('missing');
         }
 
-        if ((string) $settings['site_scan_secret'] === '') {
-            $status = $this->fetch_widget_status($key, true);
-            if (! empty($status['site_scan_secret'])) {
-                $settings['site_scan_secret'] = sanitize_text_field((string) $status['site_scan_secret']);
-            }
-        }
+        $settings = $this->maybe_refresh_site_scan_connection($settings, true);
 
         if ((string) $settings['site_scan_secret'] === '') {
             $this->redirect_after_scan('missing');
         }
 
         $settings['site_scan_enabled'] = '1';
+        $this->clear_site_scan_sources_cache($key);
         update_option(self::OPTION, $settings);
 
         $body = wp_json_encode([
@@ -697,6 +706,7 @@ final class Bombyx_Website_Assistant
         if ($status >= 200 && $status < 300 && is_array($body) && ! empty($body['ok'])) {
             $settings['last_site_scan_status'] = sanitize_text_field((string) ($body['scan']['status'] ?? 'started'));
             $settings['last_site_scan_run_id'] = sanitize_text_field((string) ($body['scan']['id'] ?? ''));
+            $this->clear_site_scan_sources_cache($key);
             update_option(self::OPTION, $settings);
             $this->redirect_after_scan('started');
         }
@@ -818,6 +828,7 @@ final class Bombyx_Website_Assistant
     private function render_site_scan_tab(): void
     {
         $settings = $this->settings();
+        $settings = $this->maybe_refresh_site_scan_connection($settings, false);
         $is_active = $this->has_verified_key($settings);
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only admin navigation/status parameter; no state change.
         $scan = isset($_GET['bombyx_scan']) ? sanitize_key((string) wp_unslash($_GET['bombyx_scan'])) : '';
@@ -847,7 +858,7 @@ final class Bombyx_Website_Assistant
         $organization_name = $settings['organization_name'] !== '' ? $settings['organization_name'] : __('this organization', 'bombyx-website-assistant');
         $organization_url = $settings['organization_url'] !== '' ? $settings['organization_url'] : $assistant_url;
         ?>
-        <?php if ($verify === 'active') { ?>
+        <?php if ($verify === 'active' && $is_active) { ?>
             <div class="notice notice-success inline"><p><?php echo esc_html__('Bombyx Assistant is activated and ready.', 'bombyx-website-assistant'); ?></p></div>
         <?php } elseif ($verify === 'needs_activation') { ?>
             <div class="notice notice-warning inline"><p><?php echo esc_html__('Your Bombyx widget key is verified. Turn on the Website Assistant in Bombyx Labs before it appears for visitors.', 'bombyx-website-assistant'); ?></p></div>
@@ -929,6 +940,9 @@ final class Bombyx_Website_Assistant
                     <?php if ($settings['entitlement_message'] !== '') { ?>
                         <p><?php echo esc_html($settings['entitlement_message']); ?></p>
                     <?php } ?>
+                    <?php if ($is_active && (string) ($settings['site_scan_connection_status'] ?? '') === 'warning') { ?>
+                        <p class="notice notice-warning inline bombyx-inline-notice"><?php echo esc_html($settings['site_scan_connection_message']); ?></p>
+                    <?php } ?>
                     <?php if ($settings['activation_checked_at'] !== '') { ?>
                         <p class="description">
                             <?php
@@ -987,6 +1001,8 @@ final class Bombyx_Website_Assistant
                 <?php } ?>
                 <?php if (! $is_active) { ?>
                     <p class="description"><?php echo esc_html__('Verify your Bombyx widget key before scanning.', 'bombyx-website-assistant'); ?></p>
+                <?php } elseif ((string) ($settings['site_scan_connection_status'] ?? '') === 'warning') { ?>
+                    <p class="notice notice-warning inline bombyx-inline-notice"><?php echo esc_html($settings['site_scan_connection_message']); ?></p>
                 <?php } ?>
             </div>
         </div>
@@ -1018,7 +1034,7 @@ final class Bombyx_Website_Assistant
                     <p class="description"><?php echo esc_html__('Showing the last loaded list. Live refresh failed.', 'bombyx-website-assistant'); ?></p>
                 <?php } ?>
             <?php } ?>
-            <?php if ($is_active && empty($items)) { ?>
+            <?php if ($is_active && $error === '' && empty($items)) { ?>
                 <p class="description"><?php echo esc_html__('No scanned WordPress pages or posts are in Training yet. Run an update check to add public pages and posts Bombyx can use.', 'bombyx-website-assistant'); ?></p>
             <?php } elseif ($is_active && ! empty($items)) { ?>
                 <table class="widefat striped bombyx-training-source-table">
@@ -3593,7 +3609,72 @@ final class Bombyx_Website_Assistant
             'organization_url' => esc_url_raw((string) ($body['organization']['url'] ?? '')),
             'assistant_url' => esc_url_raw((string) ($body['assistant_url'] ?? '')),
             'site_scan_secret' => sanitize_text_field((string) ($body['wordpress_proxy']['site_scan_secret'] ?? '')),
+            'wordpress_bootstrap_code' => sanitize_key((string) ($body['wordpress_bootstrap']['code'] ?? '')),
+            'wordpress_bootstrap_message' => sanitize_text_field((string) ($body['wordpress_bootstrap']['message'] ?? '')),
         ];
+    }
+
+    private function apply_widget_status_to_settings(array $settings, ?array $status, string $key): array
+    {
+        $settings['widget_key'] = $key;
+        $settings['activation_status'] = $status && $status['valid'] ? 'active' : 'inactive';
+        $settings['key_verified'] = $status && $status['key_verified'] ? '1' : '0';
+        $settings['needs_turn_on'] = $status && $status['needs_turn_on'] ? '1' : '0';
+        $settings['activation_checked_at'] = gmdate('c');
+        $settings['entitlement_checked_at'] = gmdate('c');
+        $settings['entitlement_message'] = sanitize_text_field((string) ($status['message'] ?? __('Unable to verify this key right now.', 'bombyx-website-assistant')));
+        $settings['organization_id'] = sanitize_text_field((string) ($status['organization_id'] ?? ''));
+        $settings['organization_name'] = sanitize_text_field((string) ($status['organization_name'] ?? ''));
+        $settings['organization_url'] = esc_url_raw((string) ($status['organization_url'] ?? ''));
+        $settings['assistant_url'] = esc_url_raw((string) ($status['assistant_url'] ?? ''));
+
+        if (! empty($status['site_scan_secret'])) {
+            $settings['site_scan_secret'] = sanitize_text_field((string) $status['site_scan_secret']);
+            $settings['site_scan_connection_status'] = 'ready';
+            $settings['site_scan_connection_message'] = __('WordPress page scan connection is ready.', 'bombyx-website-assistant');
+            $settings['site_scan_connection_checked_at'] = gmdate('c');
+            $this->clear_site_scan_sources_cache($key);
+        } elseif ($status && $status['valid']) {
+            $settings['site_scan_connection_status'] = 'warning';
+            $settings['site_scan_connection_message'] = __('Assistant is active. WordPress page scan connection could not be verified automatically. Page Scan will retry automatically.', 'bombyx-website-assistant');
+            $settings['site_scan_connection_checked_at'] = gmdate('c');
+        } elseif (! $status || ! $status['key_verified']) {
+            $settings['site_scan_secret'] = '';
+            $settings['site_scan_connection_status'] = '';
+            $settings['site_scan_connection_message'] = '';
+            $settings['site_scan_connection_checked_at'] = '';
+            $this->clear_site_scan_sources_cache($key);
+        }
+
+        return $settings;
+    }
+
+    private function maybe_refresh_site_scan_connection(array $settings, bool $force = false): array
+    {
+        $key = $this->extract_widget_key((string) ($settings['widget_key'] ?? ''));
+        if ($key === '' || ! $this->has_verified_key($settings)) {
+            return $settings;
+        }
+
+        $status = (string) ($settings['site_scan_connection_status'] ?? '');
+        if (! $force && (string) ($settings['site_scan_secret'] ?? '') !== '' && $status !== 'warning' && $status !== 'failed') {
+            return $settings;
+        }
+
+        $lock_key = 'bombyx_scan_connection_retry_'.md5($key.'|'.home_url('/'));
+        if (! $force && get_transient($lock_key)) {
+            return $settings;
+        }
+
+        if (! $force) {
+            set_transient($lock_key, '1', 5 * MINUTE_IN_SECONDS);
+        }
+
+        $refreshed = $this->fetch_widget_status($key, true);
+        $settings = $this->apply_widget_status_to_settings($settings, $refreshed, $key);
+        update_option(self::OPTION, $settings);
+
+        return $settings;
     }
 
     private function fetch_site_scan_sources(array $settings): array
@@ -3605,7 +3686,11 @@ final class Bombyx_Website_Assistant
         }
 
         if ((string) ($settings['site_scan_secret'] ?? '') === '') {
-            return ['items' => [], 'error' => ''];
+            return [
+                'items' => [],
+                'error' => __('Could not load scanned Training materials right now.', 'bombyx-website-assistant'),
+                'detail' => sanitize_text_field((string) ($settings['site_scan_connection_message'] ?? __('Page Scan will retry the WordPress connection automatically.', 'bombyx-website-assistant'))),
+            ];
         }
 
         $site_url = home_url('/');
@@ -3690,6 +3775,15 @@ final class Bombyx_Website_Assistant
         $normalized_host = strtolower($host !== '' ? $host : home_url('/'));
 
         return 'bombyx_site_scan_sources_'.md5($key.'|'.$normalized_host);
+    }
+
+    private function clear_site_scan_sources_cache(string $key): void
+    {
+        if ($key === '') {
+            return;
+        }
+
+        delete_transient($this->site_scan_sources_cache_key($key));
     }
 
     private function safe_site_scan_transport_detail(WP_Error $error): string
@@ -3877,6 +3971,9 @@ final class Bombyx_Website_Assistant
             'assistant_url' => 'https://bombyxlabs.com/app/integrations#turn-on-assistant',
             'site_scan_enabled' => '1',
             'site_scan_secret' => '',
+            'site_scan_connection_status' => '',
+            'site_scan_connection_message' => '',
+            'site_scan_connection_checked_at' => '',
             'site_scan_include_pages' => '1',
             'site_scan_include_posts' => '1',
             'site_scan_max_items' => '10',
