@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.150
+ * Version: 1.0.151
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,7 +18,7 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.150';
+    private const VERSION = '1.0.151';
 
     private const SETTINGS_SCHEMA_VERSION = 7;
 
@@ -582,6 +582,14 @@ final class Bombyx_Website_Assistant
         $key = $this->extract_widget_key($raw_key);
         $previous_active = $this->has_verified_key($settings);
 
+        if ($raw_key === '' && $previous_active) {
+            $settings['entitlement_message'] = __('No new key was entered. Existing assistant settings were not changed.', 'bombyx-website-assistant');
+            $settings['activation_checked_at'] = gmdate('c');
+            $settings['entitlement_checked_at'] = gmdate('c');
+            update_option(self::OPTION, $settings);
+            $this->redirect_after_verify('active');
+        }
+
         if ($raw_key !== '' && $key === '') {
             if ($previous_active) {
                 $settings['entitlement_message'] = __('Could not verify the new key. Existing assistant settings were not changed.', 'bombyx-website-assistant');
@@ -640,15 +648,15 @@ final class Bombyx_Website_Assistant
             $this->redirect_after_verify($settings['activation_status'] === 'active' ? 'active' : 'invalid');
         }
 
-        if ($key_changed && $previous_active && empty($status['key_verified'])) {
-            $settings['entitlement_message'] = __('Could not verify the new key. Existing assistant settings were not changed.', 'bombyx-website-assistant');
+        if ($key_changed && $previous_active && empty($status['valid'])) {
+            $settings['entitlement_message'] = __('Could not activate the new key. Existing assistant settings were not changed.', 'bombyx-website-assistant');
             $settings['activation_checked_at'] = gmdate('c');
             $settings['entitlement_checked_at'] = gmdate('c');
             update_option(self::OPTION, $settings);
             $this->redirect_after_verify('active');
         }
 
-        if ($key_changed && ! empty($status['key_verified'])) {
+        if ($key_changed && ! empty($status['valid'])) {
             $this->clear_site_scan_sources_cache($previous_key);
             $settings['site_scan_secret'] = '';
             $settings['site_scan_connection_status'] = '';

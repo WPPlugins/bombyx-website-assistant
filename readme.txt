@@ -4,7 +4,7 @@ Tags: assistant, chat, ai, support, leads
 Requires at least: 6.6
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.150
+Stable tag: 1.0.151
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -77,6 +77,10 @@ Yes. The plugin requires a configured Bombyx Labs website assistant and widget k
 By default, only on frontend pages where the block or shortcode is rendered and the plugin is enabled. Site owners can also enable a site-wide floating bubble from Settings > Bombyx Assistant.
 
 == Changelog ==
+
+= 1.0.151 =
+
+* Keeps existing assistant settings active unless a replacement widget key is fully valid.
 
 = 1.0.150 =
 
