@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.148
+ * Version: 1.0.149
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,7 +18,7 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.148';
+    private const VERSION = '1.0.149';
 
     private const SETTINGS_SCHEMA_VERSION = 7;
 
@@ -407,11 +407,17 @@ final class Bombyx_Website_Assistant
             );
         }
 
+        $previous_key = $this->extract_widget_key((string) ($settings['widget_key'] ?? ''));
         $key = $key !== '' ? $key : (string) $settings['widget_key'];
         $entitlement = $key !== '' ? $this->fetch_widget_status($key, true) : null;
         $activation_status = $entitlement['valid'] ?? null;
         $key_verified = $entitlement['key_verified'] ?? null;
         $needs_turn_on = $entitlement['needs_turn_on'] ?? null;
+        $key_changed = $previous_key !== '' && $key !== '' && ! hash_equals($previous_key, $key);
+
+        if ($key !== '' && $entitlement === null && $key_changed) {
+            return $this->apply_widget_status_unavailable($settings, $key, true);
+        }
 
         $sanitized = [
             'enabled' => '1',
@@ -464,6 +470,10 @@ final class Bombyx_Website_Assistant
             'last_site_scan_run_id' => array_key_exists('last_site_scan_run_id', $input) ? sanitize_text_field((string) $input['last_site_scan_run_id']) : (string) $settings['last_site_scan_run_id'],
             'settings_schema_version' => (string) self::SETTINGS_SCHEMA_VERSION,
         ];
+
+        if ($key !== '' && $entitlement === null) {
+            return $this->apply_widget_status_unavailable($sanitized, $key, false);
+        }
 
         if ($key !== '' && $entitlement) {
             $sanitized = $this->apply_widget_status_to_settings($sanitized, $entitlement, $key);
@@ -611,10 +621,17 @@ final class Bombyx_Website_Assistant
             $this->redirect_after_verify('missing');
         }
 
-        $status = $this->fetch_widget_status($key, true);
         $previous_key = $this->extract_widget_key((string) ($settings['widget_key'] ?? ''));
+        $key_changed = $previous_key !== '' && ! hash_equals($previous_key, $key);
+        $status = $this->fetch_widget_status($key, true);
 
-        if ($previous_key !== '' && ! hash_equals($previous_key, $key)) {
+        if ($status === null) {
+            $settings = $this->apply_widget_status_unavailable($settings, $key, $key_changed);
+            update_option(self::OPTION, $settings);
+            $this->redirect_after_verify($settings['activation_status'] === 'active' ? 'active' : 'invalid');
+        }
+
+        if ($key_changed && ! empty($status['key_verified'])) {
             $this->clear_site_scan_sources_cache($previous_key);
             $settings['site_scan_secret'] = '';
             $settings['site_scan_connection_status'] = '';
@@ -2625,6 +2642,12 @@ final class Bombyx_Website_Assistant
         }
 
         $status = $this->fetch_widget_status($key, true);
+        if ($status === null) {
+            set_transient($retry_key, '1', 5 * MINUTE_IN_SECONDS);
+
+            return '';
+        }
+
         if (empty($status['site_scan_secret'])) {
             set_transient($retry_key, '1', 5 * MINUTE_IN_SECONDS);
 
@@ -3614,12 +3637,12 @@ final class Bombyx_Website_Assistant
         ];
     }
 
-    private function apply_widget_status_to_settings(array $settings, ?array $status, string $key): array
+    private function apply_widget_status_to_settings(array $settings, array $status, string $key): array
     {
         $settings['widget_key'] = $key;
-        $settings['activation_status'] = $status && $status['valid'] ? 'active' : 'inactive';
-        $settings['key_verified'] = $status && $status['key_verified'] ? '1' : '0';
-        $settings['needs_turn_on'] = $status && $status['needs_turn_on'] ? '1' : '0';
+        $settings['activation_status'] = $status['valid'] ? 'active' : 'inactive';
+        $settings['key_verified'] = $status['key_verified'] ? '1' : '0';
+        $settings['needs_turn_on'] = $status['needs_turn_on'] ? '1' : '0';
         $settings['activation_checked_at'] = gmdate('c');
         $settings['entitlement_checked_at'] = gmdate('c');
         $settings['entitlement_message'] = sanitize_text_field((string) ($status['message'] ?? __('Unable to verify this key right now.', 'bombyx-website-assistant')));
@@ -3634,17 +3657,55 @@ final class Bombyx_Website_Assistant
             $settings['site_scan_connection_message'] = __('WordPress page scan connection is ready.', 'bombyx-website-assistant');
             $settings['site_scan_connection_checked_at'] = gmdate('c');
             $this->clear_site_scan_sources_cache($key);
-        } elseif ($status && $status['valid']) {
+        } elseif ($status['valid']) {
             $settings['site_scan_connection_status'] = 'warning';
             $settings['site_scan_connection_message'] = __('Assistant is active. WordPress page scan connection could not be verified automatically. Page Scan will retry automatically.', 'bombyx-website-assistant');
             $settings['site_scan_connection_checked_at'] = gmdate('c');
-        } elseif (! $status || ! $status['key_verified']) {
+        } elseif (! $status['key_verified']) {
             $settings['site_scan_secret'] = '';
             $settings['site_scan_connection_status'] = '';
             $settings['site_scan_connection_message'] = '';
             $settings['site_scan_connection_checked_at'] = '';
             $this->clear_site_scan_sources_cache($key);
         }
+
+        return $settings;
+    }
+
+    private function apply_widget_status_unavailable(array $settings, string $key, bool $key_changed): array
+    {
+        $currently_active = $this->has_verified_key($settings);
+
+        if ($key_changed) {
+            $settings['entitlement_message'] = __('Could not verify the new key right now. Existing assistant settings were not changed.', 'bombyx-website-assistant');
+            $settings['activation_checked_at'] = gmdate('c');
+            $settings['entitlement_checked_at'] = gmdate('c');
+
+            return $settings;
+        }
+
+        if ($currently_active) {
+            $settings['widget_key'] = $key;
+            $settings['site_scan_connection_status'] = 'warning';
+            $settings['site_scan_connection_message'] = __('Assistant is still active. WordPress page scan connection could not be checked automatically and will retry.', 'bombyx-website-assistant');
+            $settings['site_scan_connection_checked_at'] = gmdate('c');
+            $settings['activation_checked_at'] = gmdate('c');
+            $settings['entitlement_checked_at'] = gmdate('c');
+
+            return $settings;
+        }
+
+        $settings['widget_key'] = $key;
+        $settings['activation_status'] = 'inactive';
+        $settings['key_verified'] = '0';
+        $settings['needs_turn_on'] = '0';
+        $settings['activation_checked_at'] = gmdate('c');
+        $settings['entitlement_checked_at'] = gmdate('c');
+        $settings['entitlement_message'] = __('Unable to verify this key right now. Please try again.', 'bombyx-website-assistant');
+        $settings['site_scan_secret'] = '';
+        $settings['site_scan_connection_status'] = '';
+        $settings['site_scan_connection_message'] = '';
+        $settings['site_scan_connection_checked_at'] = '';
 
         return $settings;
     }
@@ -3671,6 +3732,13 @@ final class Bombyx_Website_Assistant
         }
 
         $refreshed = $this->fetch_widget_status($key, true);
+        if ($refreshed === null) {
+            $settings = $this->apply_widget_status_unavailable($settings, $key, false);
+            update_option(self::OPTION, $settings);
+
+            return $settings;
+        }
+
         $settings = $this->apply_widget_status_to_settings($settings, $refreshed, $key);
         update_option(self::OPTION, $settings);
 
