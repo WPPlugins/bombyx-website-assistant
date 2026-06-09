@@ -6,7 +6,7 @@
   "icon": "format-chat",
   "description": "Help visitors get answers from your Bombyx Website Assistant on this page.",
   "textdomain": "bombyx-website-assistant",
-  "version": "1.0.149",
+  "version": "1.0.150",
   "attributes": {
     "widthPreset": {
       "type": "string",
