@@ -3019,6 +3019,13 @@
             var autoStopId = null;
             var cancelled = false;
             var maxSeconds = 60;
+            var pendingDictationBlob = null;
+            var pendingDictationSeconds = 0;
+            var transcriptionInFlight = false;
+            var activeAbortController = null;
+            var retryTimerId = null;
+            var maxTranscriptionAttempts = 4;
+            var attemptTimeoutMs = 75000;
 
             function stopTracks() {
                 if (timerId) {
@@ -3036,16 +3043,17 @@
             }
 
             function setState(state, message) {
-                var dictationActive = state === 'recording' || state === 'transcribing' || state === 'starting';
+                var dictationActive = state === 'recording' || state === 'transcribing' || state === 'starting' || state === 'retry';
                 wrap.dataset.state = state;
                 formRow.classList.toggle('bombyx-assistant__input-row--dictation-active', dictationActive);
                 input.hidden = dictationActive;
                 submit.hidden = dictationActive || !composerHasContent();
                 attachButton.disabled = dictationActive;
-                mic.hidden = state === 'recording' || state === 'transcribing' || state === 'starting';
-                recorder.hidden = !(state === 'recording' || state === 'transcribing' || state === 'starting');
-                accept.hidden = state !== 'recording';
-                cancel.hidden = state !== 'recording';
+                mic.hidden = state === 'recording' || state === 'transcribing' || state === 'starting' || state === 'retry';
+                recorder.hidden = !(state === 'recording' || state === 'transcribing' || state === 'starting' || state === 'retry');
+                accept.hidden = !(state === 'recording' || state === 'retry');
+                cancel.hidden = !(state === 'recording' || state === 'transcribing' || state === 'retry');
+                accept.disabled = state === 'transcribing' || transcriptionInFlight;
                 spinner.hidden = state !== 'transcribing';
                 status.textContent = message || '';
             }
@@ -3068,60 +3076,267 @@
                 maybeFocusInput(input);
             }
 
-            function transcribe(blob, seconds) {
+            function discardPendingDictation() {
+                if (retryTimerId) {
+                    window.clearTimeout(retryTimerId);
+                    retryTimerId = null;
+                }
+                pendingDictationBlob = null;
+                pendingDictationSeconds = 0;
+            }
+
+            function dictationRetryDelay(attempt, retryAfter) {
+                if (retryAfter > 0) {
+                    return Math.min(retryAfter, 8) * 1000;
+                }
+
+                var delays = [750, 1600, 3200];
+                return (delays[Math.max(0, attempt - 1)] || 3200) + Math.floor(Math.random() * 251);
+            }
+
+            function dictationRetryMetadata(data) {
+                var nested = data && data.data && typeof data.data === 'object' ? data.data : {};
+                var retryable = null;
+                var retryAfter = data && data.retry_after !== undefined ? data.retry_after : nested.retry_after;
+
+                if ((data && data.retryable === true) || (data && data.retryable === false)) {
+                    retryable = data.retryable;
+                } else if (nested.retryable === true || nested.retryable === false) {
+                    retryable = nested.retryable;
+                }
+
+                return {
+                    retryable: retryable,
+                    retryAfter: retryAfter
+                };
+            }
+
+            function dictationRetryAfterSeconds(response, data) {
+                var metadata = dictationRetryMetadata(data);
+                var value = metadata.retryAfter ? Number(metadata.retryAfter) : 0;
+                if (!value && response && response.headers && response.headers.get) {
+                    value = Number(response.headers.get('Retry-After') || 0);
+                }
+
+                return value > 0 ? Math.min(value, 8) : 0;
+            }
+
+            function dictationRetryableStatus(status, retryAfter) {
+                return status === 408
+                    || status === 425
+                    || status === 500
+                    || status === 502
+                    || status === 503
+                    || status === 504
+                    || (status === 429 && retryAfter > 0);
+            }
+
+            function buildDictationBody(blob, seconds, attempt) {
+                var body = new FormData();
+                body.set('widget_key', widgetKey);
+                body.set('widget_token', widgetTokenFor('dictation'));
+                body.set('frame_auth_token', frameAuthToken || '');
+                body.set('visitor_id', getVisitorId());
+                body.set('page_url', renderedPageUrl);
+                body.set('duration_seconds', String(Math.min(seconds, maxSeconds)));
+                body.set('client_attempt', String(attempt));
+                body.append('audio', blob, 'dictation.' + widgetDictationExtension(blob.type));
+
+                return body;
+            }
+
+            function fetchDictationAttempt(blob, seconds, attempt) {
+                return refreshWidgetTokens().then(function () {
+                    var options = {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {Accept: 'application/json'},
+                        body: buildDictationBody(blob, seconds, attempt)
+                    };
+
+                    if (window.AbortController) {
+                        activeAbortController = new AbortController();
+                        options.signal = activeAbortController.signal;
+                    }
+
+                    var timeoutId = window.setTimeout(function () {
+                        if (activeAbortController) {
+                            activeAbortController.abort();
+                        }
+                    }, attemptTimeoutMs);
+
+                    return fetch(dictationUrl, options).finally(function () {
+                        window.clearTimeout(timeoutId);
+                        activeAbortController = null;
+                    });
+                });
+            }
+
+            function dictationRetryableResponseStatus(response, retryAfter, metadata) {
+                return metadata.retryable === false
+                    ? false
+                    : metadata.retryable === true
+                        ? dictationRetryableStatus(response.status, retryAfter)
+                        : dictationRetryableStatus(response.status, retryAfter);
+            }
+
+            function parseDictationAttemptResponse(response) {
+                var parsedJson = true;
+
+                return response.json().then(function (data) {
+                    return data && typeof data === 'object' ? data : {};
+                }).catch(function () {
+                    parsedJson = false;
+                    return {};
+                }).then(function (data) {
+                    var metadata = dictationRetryMetadata(data);
+                    var retryAfter = dictationRetryAfterSeconds(response, data);
+                    if (!response.ok) {
+                        var error = new Error(data.message || 'Dictation failed.');
+                        error.retryable = dictationRetryableResponseStatus(response, retryAfter, metadata);
+                        error.retryAfter = retryAfter;
+                        error.status = response.status;
+                        throw error;
+                    }
+
+                    var transcript = text(data.text).trim();
+                    if (!parsedJson || !transcript) {
+                        var successError = new Error('Dictation returned an unexpected response.');
+                        successError.retryable = true;
+                        successError.status = response.status;
+                        throw successError;
+                    }
+
+                    data.text = transcript;
+                    return data;
+                });
+            }
+
+            function transcribePendingDictation() {
+                var blob = pendingDictationBlob;
+                var seconds = pendingDictationSeconds;
+
                 if (!blob || blob.size < 1) {
+                    discardPendingDictation();
                     setState('idle', 'No audio recorded.');
                     return;
                 }
 
-                setState('transcribing', 'Transcribing...');
-                refreshWidgetTokens().then(function () {
-                    var body = new FormData();
-                    body.set('widget_key', widgetKey);
-                    body.set('widget_token', widgetTokenFor('dictation'));
-                    body.set('frame_auth_token', frameAuthToken || '');
-                    body.set('visitor_id', getVisitorId());
-                    body.set('page_url', renderedPageUrl);
-                    body.set('duration_seconds', String(Math.min(seconds, maxSeconds)));
-                    body.append('audio', blob, 'dictation.' + widgetDictationExtension(blob.type));
+                if (transcriptionInFlight) {
+                    return;
+                }
 
-                    return fetch(dictationUrl, {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: {Accept: 'application/json'},
-                        body: body
-                    });
-                }).then(function (response) {
-                    return response.json().catch(function () { return {}; }).then(function (data) {
-                        if (!response.ok) throw new Error(data.message || 'Dictation failed.');
-                        return data;
-                    });
-                }).then(function (data) {
-                    insertTranscript(data.text || '');
+                transcriptionInFlight = true;
+                var startedMs = Date.now();
+                var lastError = null;
+
+                function attemptTranscription(currentAttempt) {
+                    setState('transcribing', currentAttempt === 1
+                        ? 'Transcribing...'
+                        : 'Still working, retrying transcription (' + currentAttempt + '/' + maxTranscriptionAttempts + ')...');
+
+                    if (!pendingDictationBlob || cancelled) {
+                        var cancelledError = new Error('Dictation canceled.');
+                        cancelledError.cancelled = true;
+                        return Promise.reject(cancelledError);
+                    }
+
+                    return fetchDictationAttempt(blob, seconds, currentAttempt)
+                        .then(parseDictationAttemptResponse)
+                        .catch(function (error) {
+                            lastError = error;
+                            if (!pendingDictationBlob || cancelled) {
+                                error.cancelled = true;
+                                throw error;
+                            }
+                            var retryable = error && (error.retryable === true || error.name === 'AbortError' || !error.status);
+                            if (!retryable || currentAttempt >= maxTranscriptionAttempts) {
+                                throw error;
+                            }
+
+                            emitAssistantEvent('dictation_transcription_retry', {
+                                attempt_count: currentAttempt,
+                                duration_ms: Date.now() - startedMs,
+                                error_kind: error.name === 'AbortError' ? 'timeout' : (error.status ? 'http_' + error.status : 'network')
+                            });
+
+                            return new Promise(function (resolve) {
+                                retryTimerId = window.setTimeout(function () {
+                                    retryTimerId = null;
+                                    resolve();
+                                }, dictationRetryDelay(currentAttempt, error.retryAfter || 0));
+                            }).then(function () {
+                                if (!pendingDictationBlob || cancelled) {
+                                    var cancelledError = new Error('Dictation canceled.');
+                                    cancelledError.cancelled = true;
+                                    throw cancelledError;
+                                }
+
+                                return attemptTranscription(currentAttempt + 1);
+                            });
+                        });
+                }
+
+                attemptTranscription(1).then(function (data) {
+                    var transcript = text(data.text).trim();
+                    insertTranscript(transcript);
+                    discardPendingDictation();
                     emitAssistantEvent('dictation_transcribed', {
                         duration_ms: Math.min(seconds, maxSeconds) * 1000
                     });
                     setState('idle', '');
                 }).catch(function (error) {
-                    setState('idle', error.message || 'Dictation failed.');
+                    if ((error && error.cancelled) || !pendingDictationBlob || cancelled) {
+                        setState('idle', '');
+                        return;
+                    }
+                    var finalStatus = error && error.status ? 'http_' + error.status : (error && error.name === 'AbortError' ? 'timeout' : 'network');
+                    emitAssistantEvent('dictation_transcription_failed', {
+                        attempt_count: maxTranscriptionAttempts,
+                        final_status: finalStatus,
+                        duration_ms: Date.now() - startedMs,
+                        error_kind: finalStatus
+                    });
+
+                    var message = 'I couldn\'t transcribe that. Tap the check to try again or X to discard.';
+                    if (lastError && lastError.status === 422) {
+                        message = lastError.message || message;
+                    } else if (error && error.status === 422) {
+                        message = error.message || message;
+                    }
+                    setState('retry', message);
                 }).finally(function () {
+                    transcriptionInFlight = false;
+                    accept.disabled = false;
                     input.disabled = false;
                     submit.disabled = false;
                 });
             }
 
             function stopAndTranscribe() {
+                if (transcriptionInFlight) {
+                    return;
+                }
+                if (pendingDictationBlob) {
+                    transcribePendingDictation();
+                    return;
+                }
                 if (mediaRecorder && mediaRecorder.state !== 'inactive') {
                     mediaRecorder.stop();
                 }
             }
 
             function cancelRecording() {
+                discardPendingDictation();
+                if (activeAbortController) {
+                    activeAbortController.abort();
+                }
                 cancelled = true;
                 if (mediaRecorder && mediaRecorder.state !== 'inactive') {
                     mediaRecorder.stop();
                 } else {
                     stopTracks();
+                    transcriptionInFlight = false;
                     input.disabled = false;
                     submit.disabled = false;
                     setState('idle', '');
@@ -3131,6 +3346,7 @@
             function start() {
                 cancelled = false;
                 chunks = [];
+                discardPendingDictation();
                 setState('starting', 'Starting...');
                 input.disabled = true;
                 submit.disabled = true;
@@ -3151,13 +3367,16 @@
                         stopTracks();
 
                         if (cancelled) {
+                            discardPendingDictation();
                             input.disabled = false;
                             submit.disabled = false;
                             setState('idle', '');
                             return;
                         }
 
-                        transcribe(blob, seconds);
+                        pendingDictationBlob = blob;
+                        pendingDictationSeconds = seconds;
+                        transcribePendingDictation();
                     }, {once: true});
 
                     startedAt = Date.now();

@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.153
+ * Version: 1.0.155
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,7 +18,7 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.153';
+    private const VERSION = '1.0.155';
 
     private const SETTINGS_SCHEMA_VERSION = 7;
 
@@ -1759,7 +1759,7 @@ final class Bombyx_Website_Assistant
         $key = $this->extract_widget_key((string) $request->get_param('widget_key'));
 
         if ($key === '') {
-            return new WP_Error('bombyx_invalid_request', __('A valid widget key is required.', 'bombyx-website-assistant'), ['status' => 400]);
+            return new WP_Error('bombyx_invalid_request', __('A valid widget key is required.', 'bombyx-website-assistant'), ['status' => 400, 'retryable' => false]);
         }
 
         $verified = $this->verify_rendered_widget_token($request, 'dictation');
@@ -1768,18 +1768,18 @@ final class Bombyx_Website_Assistant
         }
 
         if ($this->rate_limited('dictation:'.$key, 20, MINUTE_IN_SECONDS)) {
-            return new WP_Error('bombyx_rate_limited', __('Please wait a moment before using dictation again.', 'bombyx-website-assistant'), ['status' => 429]);
+            return new WP_Error('bombyx_rate_limited', __('Please wait a moment before using dictation again.', 'bombyx-website-assistant'), ['status' => 429, 'retryable' => false]);
         }
 
         $files = $request->get_file_params();
         $audio = isset($files['audio']) && is_array($files['audio']) ? $files['audio'] : null;
 
         if (! $audio || empty($audio['tmp_name']) || ! is_uploaded_file($audio['tmp_name'])) {
-            return new WP_Error('bombyx_invalid_audio', __('A recorded audio file is required.', 'bombyx-website-assistant'), ['status' => 400]);
+            return new WP_Error('bombyx_invalid_audio', __('A recorded audio file is required.', 'bombyx-website-assistant'), ['status' => 400, 'retryable' => false]);
         }
 
         if (! empty($audio['size']) && (int) $audio['size'] > 25 * 1024 * 1024) {
-            return new WP_Error('bombyx_audio_too_large', __('That recording is too long. Please try a shorter dictation.', 'bombyx-website-assistant'), ['status' => 413]);
+            return new WP_Error('bombyx_audio_too_large', __('That recording is too long. Please try a shorter dictation.', 'bombyx-website-assistant'), ['status' => 413, 'retryable' => false]);
         }
 
         $duration = max(1, min(60, absint($request->get_param('duration_seconds'))));
@@ -1793,6 +1793,7 @@ final class Bombyx_Website_Assistant
             'widget_token' => sanitize_text_field((string) $request->get_param('widget_token')),
             'visitor_id' => $visitor_id,
             'duration_seconds' => (string) $duration,
+            'client_attempt' => (string) max(1, min(4, absint($request->get_param('client_attempt')) ?: 1)),
             'site_url' => $site_url,
             'page_url' => $page_url,
             '_bombyx_file_sha256' => $file_hash,
@@ -2336,21 +2337,21 @@ final class Bombyx_Website_Assistant
             $response = wp_remote_post(
                 add_query_arg($query, self::API_BASE.rawurlencode($key).'/dictation'),
                 [
-                    'timeout' => 45,
+                    'timeout' => 75,
                     'headers' => $headers,
                     'body' => $multipart,
                 ]
             );
 
             if (is_wp_error($response)) {
-                return new WP_Error('bombyx_api_unavailable', __('Dictation is unavailable right now.', 'bombyx-website-assistant'), ['status' => 502]);
+                return new WP_Error('bombyx_api_unavailable', __('Dictation is unavailable right now.', 'bombyx-website-assistant'), ['status' => 502, 'retryable' => true]);
             }
 
             $status = (int) wp_remote_retrieve_response_code($response);
             $body_array = json_decode((string) wp_remote_retrieve_body($response), true);
 
             if (! is_array($body_array)) {
-                return new WP_Error('bombyx_api_bad_response', __('Dictation returned an unexpected response.', 'bombyx-website-assistant'), ['status' => 502]);
+                return new WP_Error('bombyx_api_bad_response', __('Dictation returned an unexpected response.', 'bombyx-website-assistant'), ['status' => 502, 'retryable' => true]);
             }
 
             if ($attempt === 0 && $this->proxy_trust_failed($status, $body_array)) {
