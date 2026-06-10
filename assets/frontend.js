@@ -12,6 +12,12 @@
         return value == null ? '' : String(value);
     }
 
+    function prepareSourceLinkAnchor(anchor) {
+        anchor.target = '_top';
+        anchor.rel = 'noopener noreferrer';
+        return anchor;
+    }
+
     var assistantTriggerSelector = '[data-bombyx-open-assistant], [data-bombyx-launcher], .bombyx-open-assistant, a[href="#bombyx-assistant"], a[href="#ask-bombyx"]';
     var BOMBYX_SIDECAR_MIN_WIDTH = 860;
     var BOMBYX_FULLSCREEN_MAX_WIDTH = 767;
@@ -362,6 +368,7 @@
                 var anchor = document.createElement('a');
                 anchor.href = url;
                 anchor.textContent = label;
+                prepareSourceLinkAnchor(anchor);
                 container.appendChild(anchor);
             } else {
                 container.appendChild(document.createTextNode(match[0]));
@@ -404,6 +411,7 @@
             var anchor = document.createElement('a');
             anchor.href = match.link.url;
             anchor.textContent = source.slice(match.index, match.index + match.length);
+            prepareSourceLinkAnchor(anchor);
             container.appendChild(anchor);
 
             cursor = match.index + match.length;
@@ -503,6 +511,7 @@
             var anchor = document.createElement('a');
             anchor.href = link.url;
             anchor.textContent = link.label;
+            prepareSourceLinkAnchor(anchor);
             list.appendChild(anchor);
         });
 
@@ -679,8 +688,6 @@
                     label: anchor.textContent || ''
                 }
             }));
-            event.preventDefault();
-            window.location.assign(anchor.href);
         });
     }
 
@@ -4098,9 +4105,9 @@
                     }
                 }
 
-                var answer = text(data.answer || data.message || 'Sorry, the AI response could not be completed. Please try again.');
+                var answer = text(data.answer || data.message || 'I could not complete a reliable answer just now. Please try again, or ask the question another way.');
                 if (isUnsafeInternalAnswer(answer)) {
-                    answer = 'Sorry, the AI response could not be completed. Please try again.';
+                    answer = 'I could not complete a reliable answer just now. Please try again, or ask the question another way.';
                 }
                 var suppressLeadOnlyAnswer = isLeadCaptureOnlyAnswer(answer, data.lead_capture);
                 if (!suppressLeadOnlyAnswer) {
@@ -4152,7 +4159,7 @@
                 if (attachmentIntentCount > 0) {
                     setBubbleAttachmentStatus(userBubble, 'error');
                 }
-                var unavailable = 'Sorry, the AI response could not be completed. Please try again.';
+                var unavailable = 'I could not complete a reliable answer just now. Please try again, or ask the question another way.';
                 addBubble(messages, unavailable, 'assistant');
                 rememberMessage(historyStorageKey, history, 'assistant', unavailable);
             }).finally(function () {
