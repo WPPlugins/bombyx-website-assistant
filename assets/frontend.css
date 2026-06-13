@@ -62,12 +62,52 @@
     border-radius: 999px;
     background: var(--bombyx-assistant-accent);
     color: var(--bombyx-assistant-accent-text);
-    padding: var(--bombyx-assistant-launcher-padding-y) var(--bombyx-assistant-launcher-padding-x);
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 44px;
+    padding: max(7px, calc(var(--bombyx-assistant-launcher-padding-y) - 5px)) var(--bombyx-assistant-launcher-padding-x) max(7px, calc(var(--bombyx-assistant-launcher-padding-y) - 5px)) max(8px, calc(var(--bombyx-assistant-launcher-padding-x) - 9px));
     font: 600 var(--bombyx-assistant-launcher-font-size)/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     box-shadow: 0 10px 30px rgba(15, 23, 42, .25);
     cursor: pointer;
     transition: opacity .18s ease, transform .18s ease;
     transform-origin: bottom right;
+}
+
+.bombyx-assistant__launcher-label {
+    min-width: 0;
+}
+
+.bombyx-assistant__avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bombyx-assistant-accent) 22%, #ffffff);
+    color: var(--bombyx-assistant-text);
+    font: 700 13px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .08);
+}
+
+.bombyx-assistant__avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: inherit;
+}
+
+.bombyx-assistant__launcher-avatar {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 32px;
+}
+
+.bombyx-assistant__message-avatar {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    margin-top: 2px;
 }
 
 .bombyx-assistant--initializing .bombyx-assistant__launcher,
@@ -199,8 +239,10 @@
 
 .bombyx-assistant--frame {
     display: flex;
+    flex-direction: column;
     width: 100%;
     height: var(--bombyx-assistant-viewport-height, 100vh);
+    min-height: 0;
     margin: 0;
     padding: 0;
     box-sizing: border-box;
@@ -212,7 +254,9 @@
     z-index: 1;
     width: 100%;
     max-width: none;
+    flex: 1 1 auto;
     height: var(--bombyx-assistant-viewport-height, 100vh);
+    min-height: 0;
     max-height: none;
     border: 0;
     border-radius: 0;
@@ -247,6 +291,7 @@
 
 .bombyx-assistant__header {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
@@ -383,13 +428,28 @@
 }
 
 .bombyx-assistant__messages {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 0;
     overflow: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
     padding: 16px;
     background: color-mix(in srgb, var(--bombyx-assistant-background) 82%, #f8fafc);
+}
+
+.bombyx-assistant__message {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin: 0 0 10px;
+}
+
+.bombyx-assistant__message--assistant {
+    justify-content: flex-start;
+}
+
+.bombyx-assistant__message--user {
+    justify-content: flex-end;
 }
 
 .bombyx-assistant__bubble {
@@ -400,6 +460,10 @@
     border-radius: 12px;
     background: var(--bombyx-assistant-background);
     border: 1px solid #e5e7eb;
+}
+
+.bombyx-assistant__message .bombyx-assistant__bubble {
+    margin: 0;
 }
 
 .bombyx-assistant__bubble--user {
@@ -560,7 +624,7 @@
     z-index: 3;
     display: grid;
     gap: 6px;
-    width: min(280px, calc(100vw - 64px));
+    width: min(260px, calc(100vw - 64px));
     max-height: 190px;
     overflow: auto;
     padding: 10px;
@@ -1021,6 +1085,7 @@
 .bombyx-assistant__form {
     display: grid;
     flex: 0 0 auto;
+    margin-top: auto;
     gap: 10px;
     padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
     border-top: 1px solid #e5e7eb;
@@ -1217,7 +1282,10 @@
     grid-row: 1 / 2;
     width: 100%;
     min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
     justify-content: stretch;
+    gap: 4px;
     margin: 0;
     transform: none;
 }
@@ -1546,15 +1614,24 @@
 }
 
 .bombyx-assistant__dictation-status {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
+    display: none;
+    margin: 0 6px;
+    padding: 0 2px;
     border: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: center;
+}
+
+.bombyx-assistant__dictation--has-status .bombyx-assistant__dictation-status {
+    display: block;
+    position: static;
+    width: auto;
+    height: auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 .bombyx-assistant-editor-preview .bombyx-assistant__panel {

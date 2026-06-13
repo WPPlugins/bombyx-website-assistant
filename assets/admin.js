@@ -12,7 +12,9 @@
                 var previewTitle = preview ? preview.querySelector('[data-bombyx-preview-title]') : null;
                 var previewWelcome = preview ? preview.querySelector('[data-bombyx-preview-welcome]') : null;
                 var previewLauncher = preview ? preview.querySelector('[data-bombyx-preview-launcher]') : null;
+                var previewLauncherLabel = preview ? preview.querySelector('[data-bombyx-preview-launcher-label]') : null;
                 var widgetTokens = parseWidgetTokens(preview ? preview.getAttribute('data-widget-tokens') : '');
+                var customAvatarObjectUrl = '';
                 var previewWorkingStageTemplates = [
                     {
                         delay: 0,
@@ -120,6 +122,89 @@
                     return value || fallback;
                 }
 
+                function avatarSetting() {
+                    var input = document.querySelector('[data-bombyx-avatar-setting]:checked');
+                    return input && input.getAttribute('data-bombyx-avatar-url')
+                        ? input.getAttribute('data-bombyx-avatar-url')
+                        : (preview ? preview.getAttribute('data-assistant-avatar-url') || '' : '');
+                }
+
+                function previewUploadedAvatar(input) {
+                    var file = input && input.files && input.files.length ? input.files[0] : null;
+                    var customRadio = document.querySelector('[data-bombyx-custom-avatar-setting]');
+                    var imageWrap = document.querySelector('[data-bombyx-custom-avatar-image]');
+
+                    if (!file || !customRadio || !imageWrap || !window.URL || !URL.createObjectURL) {
+                        return;
+                    }
+
+                    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type || '')) {
+                        return;
+                    }
+
+                    if (customAvatarObjectUrl) {
+                        URL.revokeObjectURL(customAvatarObjectUrl);
+                    }
+
+                    customAvatarObjectUrl = URL.createObjectURL(file);
+                    customRadio.disabled = false;
+                    customRadio.checked = true;
+                    customRadio.setAttribute('data-bombyx-avatar-url', customAvatarObjectUrl);
+                    imageWrap.textContent = '';
+
+                    var image = document.createElement('img');
+                    image.src = customAvatarObjectUrl;
+                    image.alt = '';
+                    imageWrap.appendChild(image);
+
+                    refreshPreviewAvatars();
+                    paintPreview();
+                }
+
+                function createPreviewAvatar() {
+                    var avatar = document.createElement('span');
+                    avatar.className = 'bombyx-settings-preview__avatar bombyx-settings-preview__message-avatar';
+                    var url = avatarSetting();
+                    if (url) {
+                        var image = document.createElement('img');
+                        image.src = url;
+                        image.alt = '';
+                        image.setAttribute('aria-hidden', 'true');
+                        image.draggable = false;
+                        image.onerror = function () {
+                            image.hidden = true;
+                            avatar.classList.add('bombyx-settings-preview__avatar--fallback');
+                            avatar.textContent = 'B';
+                        };
+                        avatar.appendChild(image);
+                    } else {
+                        avatar.classList.add('bombyx-settings-preview__avatar--fallback');
+                        avatar.textContent = 'B';
+                    }
+                    return avatar;
+                }
+
+                function wrapPreviewBubble(bubble, role) {
+                    var row = document.createElement('div');
+                    row.className = 'bombyx-settings-preview__message bombyx-settings-preview__message--' + (role === 'user' ? 'user' : 'assistant');
+                    if (role === 'assistant') {
+                        row.appendChild(createPreviewAvatar());
+                    }
+                    row.appendChild(bubble);
+                    bubble.__previewMessageRow = row;
+                    return row;
+                }
+
+                function refreshPreviewAvatars() {
+                    var url = avatarSetting();
+                    if (preview) {
+                        preview.setAttribute('data-assistant-avatar-url', url);
+                    }
+                    document.querySelectorAll('.bombyx-settings-preview__avatar img').forEach(function (image) {
+                        image.src = url;
+                    });
+                }
+
                 function numberSetting(key, fallback, min, max) {
                     var input = document.querySelector('[data-bombyx-number-setting="' + key + '"]');
                     var value = input ? parseInt(input.value, 10) : fallback;
@@ -139,8 +224,8 @@
                 }
 
                 function refreshPreviewText() {
-                    if (previewLauncher) {
-                        previewLauncher.textContent = textSetting('launcher_label', adminText.ask || 'Ask');
+                    if (previewLauncherLabel) {
+                        previewLauncherLabel.textContent = textSetting('launcher_label', adminText.ask || 'Ask');
                     }
                     if (previewTitle) {
                         previewTitle.textContent = textSetting('assistant_title', adminText.websiteAssistant || 'Website assistant');
@@ -209,11 +294,16 @@
                     }
 
                     previewMessages.textContent = '';
+                    var row = document.createElement('div');
+                    row.className = 'bombyx-settings-preview__message bombyx-settings-preview__message--assistant';
+                    row.setAttribute('data-bombyx-preview-welcome-row', '');
+                    row.appendChild(createPreviewAvatar());
                     previewWelcome = document.createElement('div');
                     previewWelcome.className = 'bombyx-settings-preview__bubble';
                     previewWelcome.setAttribute('data-bombyx-preview-welcome', '');
                     previewWelcome.textContent = currentWelcomeMessage();
-                    previewMessages.appendChild(previewWelcome);
+                    row.appendChild(previewWelcome);
+                    previewMessages.appendChild(row);
                     previewMessages.scrollTop = 0;
                     paintPreview();
                 }
@@ -253,7 +343,7 @@
                         bubble.textContent = value;
                     }
 
-                    previewMessages.appendChild(bubble);
+                    previewMessages.appendChild(wrapPreviewBubble(bubble, role));
                     previewMessages.scrollTop = previewMessages.scrollHeight;
                     paintPreview();
                     return bubble;
@@ -304,7 +394,7 @@
                     bubble.__workingSubline = subline;
                     bubble.__workingTimerIds = [];
 
-                    previewMessages.appendChild(bubble);
+                    previewMessages.appendChild(wrapPreviewBubble(bubble, 'assistant'));
                     bubble.__workingStages = stages;
                     updatePreviewWorkingBubble(bubble, 0);
 
@@ -332,8 +422,12 @@
                     bubble.__workingSubline.textContent = stage.subline;
                     bubble.__workingSubline.hidden = !stage.subline;
 
-                    if (bubble.parentNode) {
-                        bubble.parentNode.scrollTop = bubble.parentNode.scrollHeight;
+                    var scrollContainer = bubble.__previewMessageRow && bubble.__previewMessageRow.parentNode
+                        ? bubble.__previewMessageRow.parentNode
+                        : bubble.parentNode;
+
+                    if (scrollContainer) {
+                        scrollContainer.scrollTop = scrollContainer.scrollHeight;
                     }
                 }
 
@@ -347,6 +441,12 @@
                             window.clearTimeout(timerId);
                         });
                         bubble.__workingTimerIds = [];
+                    }
+
+                    var row = bubble.__previewMessageRow;
+                    if (row && row.parentNode) {
+                        row.parentNode.removeChild(row);
+                        return;
                     }
 
                     if (bubble.parentNode) {
@@ -489,6 +589,41 @@
                     }
                 }
 
+                function setupAdvancedSettingsToggle() {
+                    document.querySelectorAll('details.bombyx-settings-section--advanced').forEach(function (details) {
+                        var summary = details.querySelector('summary');
+
+                        if (!summary || summary.getAttribute('data-bombyx-advanced-toggle') === '1') {
+                            return;
+                        }
+
+                        function syncExpandedState() {
+                            summary.setAttribute('aria-expanded', details.open ? 'true' : 'false');
+                        }
+
+                        summary.setAttribute('data-bombyx-advanced-toggle', '1');
+                        summary.setAttribute('role', 'button');
+                        summary.setAttribute('tabindex', '0');
+                        syncExpandedState();
+
+                        summary.addEventListener('click', function (event) {
+                            event.preventDefault();
+                            details.open = !details.open;
+                            syncExpandedState();
+                        });
+
+                        summary.addEventListener('keydown', function (event) {
+                            if (event.key !== 'Enter' && event.key !== ' ') {
+                                return;
+                            }
+
+                            event.preventDefault();
+                            details.open = !details.open;
+                            syncExpandedState();
+                        });
+                    });
+                }
+
                 controls.forEach(function (control) {
                     var key = control.getAttribute('data-bombyx-color-control');
                     var picker = pickerFor(key);
@@ -534,6 +669,19 @@
                     field.addEventListener('input', refreshPreviewText);
                 });
 
+                document.querySelectorAll('[data-bombyx-avatar-setting]').forEach(function (field) {
+                    field.addEventListener('change', function () {
+                        refreshPreviewAvatars();
+                        paintPreview();
+                    });
+                });
+
+                document.querySelectorAll('[data-bombyx-avatar-upload]').forEach(function (field) {
+                    field.addEventListener('change', function () {
+                        previewUploadedAvatar(field);
+                    });
+                });
+
                 document.querySelectorAll('[data-bombyx-number-setting]').forEach(function (field) {
                     field.addEventListener('input', paintPreview);
                 });
@@ -574,6 +722,8 @@
                     });
                 }
 
+                refreshPreviewAvatars();
                 refreshPreviewText();
+                setupAdvancedSettingsToggle();
                 paintPreview();
             })();

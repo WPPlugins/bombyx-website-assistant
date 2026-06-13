@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.155
+ * Version: 1.0.171
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,11 +18,15 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.155';
+    private const VERSION = '1.0.171';
 
-    private const SETTINGS_SCHEMA_VERSION = 7;
+    private const SETTINGS_SCHEMA_VERSION = 9;
 
     private const OPTION = 'bombyx_website_assistant_settings';
+
+    private const CUSTOM_ASSISTANT_AVATAR = 'custom-upload';
+
+    private const ASSISTANT_AVATAR_UPLOAD_FIELD = 'bombyx_website_assistant_avatar_upload';
 
     private const REST_NAMESPACE = 'bombyx/v1';
 
@@ -37,6 +41,8 @@ final class Bombyx_Website_Assistant
         add_action('init', [$this, 'register_shortcode']);
         add_action('admin_menu', [$this, 'register_settings_page']);
         add_action('admin_init', [$this, 'register_settings']);
+        add_action('updated_option', [$this, 'handle_settings_option_updated'], 10, 3);
+        add_action('added_option', [$this, 'handle_settings_option_added'], 10, 2);
         add_action('admin_notices', [$this, 'render_activation_notice']);
         add_action('admin_post_bombyx_website_assistant_verify_key', [$this, 'handle_verify_key']);
         add_action('admin_post_bombyx_website_assistant_scan_site', [$this, 'handle_scan_site']);
@@ -98,6 +104,10 @@ final class Bombyx_Website_Assistant
         $data = [
             'settingsUrl' => admin_url('admin.php?page=bombyx-website-assistant'),
             'assistantTitle' => $settings['assistant_title'],
+            'assistantAvatar' => $settings['assistant_avatar'],
+            'assistantAvatarUrl' => $this->assistant_avatar_url($settings['assistant_avatar'], $settings),
+            'assistantAvatarAlt' => $this->assistant_avatar_alt($settings['assistant_avatar'], $settings),
+            'assistantAvatarOptions' => $this->assistant_avatar_options($settings),
             'welcomeMessage' => $settings['welcome_message'],
             'questionPlaceholder' => $settings['question_placeholder'],
             'accentColor' => $settings['accent_color'],
@@ -146,6 +156,7 @@ final class Bombyx_Website_Assistant
     {
         return [
             'optionName' => self::OPTION,
+            'avatarOptions' => $this->assistant_avatar_options($this->settings()),
             'text' => [
                 'understandingRequest' => __('Understanding your request', 'bombyx-website-assistant'),
                 'checkingTrustedInformation' => __('Checking trusted information', 'bombyx-website-assistant'),
@@ -171,6 +182,71 @@ final class Bombyx_Website_Assistant
                 'show' => __('Show', 'bombyx-website-assistant'),
             ],
         ];
+    }
+
+    private function assistant_avatar_options(?array $settings = null): array
+    {
+        $options = [
+            'bombyx-face' => [
+                'key' => 'bombyx-face',
+                'label' => __('Bombyx Face', 'bombyx-website-assistant'),
+                'filename' => 'bombyx-face.png',
+                'extension' => 'png',
+                'alt' => __('Assistant avatar', 'bombyx-website-assistant'),
+            ],
+        ];
+
+        $attachment_id = $this->assistant_avatar_attachment_id($settings);
+        $custom_url = $attachment_id > 0 ? wp_get_attachment_image_url($attachment_id, 'thumbnail') : false;
+
+        if ($custom_url) {
+            $options[self::CUSTOM_ASSISTANT_AVATAR] = [
+                'key' => self::CUSTOM_ASSISTANT_AVATAR,
+                'label' => __('Custom uploaded avatar', 'bombyx-website-assistant'),
+                'url' => $custom_url,
+                'alt' => __('Assistant avatar', 'bombyx-website-assistant'),
+            ];
+        }
+
+        return $options;
+    }
+
+    private function default_assistant_avatar(): string
+    {
+        return 'bombyx-face';
+    }
+
+    private function sanitize_assistant_avatar(string $value, ?array $settings = null): string
+    {
+        return array_key_exists($value, $this->assistant_avatar_options($settings))
+            ? $value
+            : $this->default_assistant_avatar();
+    }
+
+    private function assistant_avatar_url(string $key, ?array $settings = null): string
+    {
+        $key = $this->sanitize_assistant_avatar($key, $settings);
+        $option = $this->assistant_avatar_options($settings)[$key];
+
+        if ($key === self::CUSTOM_ASSISTANT_AVATAR) {
+            return (string) ($option['url'] ?? '');
+        }
+
+        return plugin_dir_url(__FILE__).'assets/avatars/'.$option['filename'];
+    }
+
+    private function assistant_avatar_alt(string $key, ?array $settings = null): string
+    {
+        $key = $this->sanitize_assistant_avatar($key, $settings);
+
+        return (string) $this->assistant_avatar_options($settings)[$key]['alt'];
+    }
+
+    private function assistant_avatar_attachment_id(?array $settings = null): int
+    {
+        $settings = $settings ?? (array) get_option(self::OPTION, []);
+
+        return max(0, absint($settings['assistant_avatar_attachment_id'] ?? 0));
     }
 
     public function register_settings_page(): void
@@ -249,6 +325,14 @@ final class Bombyx_Website_Assistant
         );
 
         add_settings_field(
+            'assistant_avatar',
+            __('Assistant avatar', 'bombyx-website-assistant'),
+            [$this, 'render_assistant_avatar_field'],
+            'bombyx-website-assistant',
+            'bombyx_website_assistant_main'
+        );
+
+        add_settings_field(
             'launcher_font_size',
             __('Launcher text size', 'bombyx-website-assistant'),
             [$this, 'render_launcher_font_size_field'],
@@ -274,7 +358,7 @@ final class Bombyx_Website_Assistant
 
         add_settings_field(
             'assistant_title',
-            __('Chat title', 'bombyx-website-assistant'),
+            __('Assistant Name', 'bombyx-website-assistant'),
             [$this, 'render_assistant_title_field'],
             'bombyx-website-assistant',
             'bombyx_website_assistant_main'
@@ -361,14 +445,6 @@ final class Bombyx_Website_Assistant
         );
 
         add_settings_field(
-            'mobile_fullscreen',
-            __('Mobile open behavior', 'bombyx-website-assistant'),
-            [$this, 'render_mobile_fullscreen_field'],
-            'bombyx-website-assistant',
-            'bombyx_website_assistant_main'
-        );
-
-        add_settings_field(
             'shared_device_mode',
             __('Shared device mode', 'bombyx-website-assistant'),
             [$this, 'render_shared_device_mode_field'],
@@ -398,6 +474,12 @@ final class Bombyx_Website_Assistant
     {
         $settings = $this->settings();
         $key = $this->extract_widget_key((string) ($input['widget_key'] ?? ''));
+        $avatar_attachment_id = max(0, absint($input['assistant_avatar_attachment_id'] ?? $settings['assistant_avatar_attachment_id'] ?? 0));
+        $uploaded_avatar_id = $this->handle_assistant_avatar_upload();
+        if ($uploaded_avatar_id > 0) {
+            $avatar_attachment_id = $uploaded_avatar_id;
+            $input['assistant_avatar'] = self::CUSTOM_ASSISTANT_AVATAR;
+        }
 
         if ((string) ($input['widget_key'] ?? '') !== '' && $key === '') {
             add_settings_error(
@@ -424,7 +506,7 @@ final class Bombyx_Website_Assistant
             'global_bubble' => ! empty($input['global_bubble']) ? '1' : '0',
             'chat_window_size' => $this->sanitize_window_size((string) ($input['chat_window_size'] ?? 'comfortable')),
             'allow_expand' => ! empty($input['allow_expand']) ? '1' : '0',
-            'mobile_fullscreen' => ! empty($input['mobile_fullscreen']) ? '1' : '0',
+            'mobile_fullscreen' => array_key_exists('mobile_fullscreen', $input) ? (! empty($input['mobile_fullscreen']) ? '1' : '0') : (string) ($settings['mobile_fullscreen'] ?? '1'),
             'shared_device_mode' => ! empty($input['shared_device_mode']) ? '1' : '0',
             'show_feedback' => ! empty($input['show_feedback']) ? '1' : '0',
             'proactive_enabled' => ! empty($input['proactive_enabled']) ? '1' : '0',
@@ -441,6 +523,11 @@ final class Bombyx_Website_Assistant
             'text_color' => $this->sanitize_hex_input((string) ($input['text_color'] ?? ''), '#111827'),
             'corner_style' => $this->sanitize_corner_style((string) ($input['corner_style'] ?? 'rounded')),
             'launcher_label' => $this->sanitize_short_text((string) ($input['launcher_label'] ?? ''), 'Ask', 40),
+            'assistant_avatar' => $this->sanitize_assistant_avatar(
+                (string) ($input['assistant_avatar'] ?? $settings['assistant_avatar'] ?? ''),
+                ['assistant_avatar_attachment_id' => $avatar_attachment_id]
+            ),
+            'assistant_avatar_attachment_id' => (string) $avatar_attachment_id,
             'launcher_font_size' => $this->sanitize_int_setting($input['launcher_font_size'] ?? null, 14, 10, 28),
             'launcher_padding_y' => $this->sanitize_int_setting($input['launcher_padding_y'] ?? null, 13, 6, 28),
             'launcher_padding_x' => $this->sanitize_int_setting($input['launcher_padding_x'] ?? null, 18, 8, 40),
@@ -482,6 +569,161 @@ final class Bombyx_Website_Assistant
         return $sanitized;
     }
 
+    public function handle_settings_option_updated(string $option, $old_value, $value): void
+    {
+        if ($option !== self::OPTION || ! is_array($value)) {
+            return;
+        }
+
+        if (! is_array($old_value) || $this->public_settings_changed($old_value, $value)) {
+            $this->flush_public_page_cache();
+        }
+    }
+
+    public function handle_settings_option_added(string $option, $value): void
+    {
+        if ($option === self::OPTION && is_array($value)) {
+            $this->flush_public_page_cache();
+        }
+    }
+
+    private function public_settings_changed(array $old_value, array $value): bool
+    {
+        foreach ($this->public_settings_cache_keys() as $key) {
+            if ((string) ($old_value[$key] ?? '') !== (string) ($value[$key] ?? '')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function public_settings_cache_keys(): array
+    {
+        return [
+            'enabled',
+            'global_bubble',
+            'chat_window_size',
+            'allow_expand',
+            'mobile_fullscreen',
+            'shared_device_mode',
+            'show_feedback',
+            'proactive_enabled',
+            'proactive_delay_seconds',
+            'proactive_cooldown_hours',
+            'proactive_max_prompts_per_session',
+            'proactive_use_page_history',
+            'proactive_excluded_paths',
+            'proactive_prompt_style',
+            'widget_key',
+            'accent_color',
+            'accent_text_color',
+            'background_color',
+            'text_color',
+            'corner_style',
+            'launcher_label',
+            'assistant_avatar',
+            'assistant_avatar_attachment_id',
+            'launcher_font_size',
+            'launcher_padding_y',
+            'launcher_padding_x',
+            'assistant_title',
+            'welcome_message',
+            'question_placeholder',
+        ];
+    }
+
+    private function flush_public_page_cache(): void
+    {
+        if (function_exists('wpo_cache_flush')) {
+            wpo_cache_flush();
+        }
+
+        if (function_exists('wp_cache_flush')) {
+            wp_cache_flush();
+        }
+    }
+
+    private function handle_assistant_avatar_upload(): int
+    {
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- options.php verifies the settings nonce before calling the sanitizer.
+        if (! isset($_FILES[self::ASSISTANT_AVATAR_UPLOAD_FIELD]) || ! is_array($_FILES[self::ASSISTANT_AVATAR_UPLOAD_FIELD])) {
+            return 0;
+        }
+
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- file upload arrays are validated below and handled by WordPress media APIs.
+        $file = $_FILES[self::ASSISTANT_AVATAR_UPLOAD_FIELD];
+        $error = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+
+        if ($error === UPLOAD_ERR_NO_FILE) {
+            return 0;
+        }
+
+        if (! current_user_can('upload_files')) {
+            add_settings_error(
+                self::OPTION,
+                'avatar_upload_permission',
+                __('You need permission to upload media before saving a custom assistant avatar.', 'bombyx-website-assistant')
+            );
+
+            return 0;
+        }
+
+        if ($error !== UPLOAD_ERR_OK) {
+            add_settings_error(
+                self::OPTION,
+                'avatar_upload_failed',
+                __('The custom assistant avatar could not be uploaded. Please try a PNG, JPG, GIF, or WebP image.', 'bombyx-website-assistant')
+            );
+
+            return 0;
+        }
+
+        $max_size = 2 * 1024 * 1024;
+        if ((int) ($file['size'] ?? 0) > $max_size) {
+            add_settings_error(
+                self::OPTION,
+                'avatar_upload_too_large',
+                __('Custom assistant avatars must be 2 MB or smaller.', 'bombyx-website-assistant')
+            );
+
+            return 0;
+        }
+
+        require_once ABSPATH.'wp-admin/includes/file.php';
+        require_once ABSPATH.'wp-admin/includes/image.php';
+        require_once ABSPATH.'wp-admin/includes/media.php';
+
+        $attachment_id = media_handle_upload(
+            self::ASSISTANT_AVATAR_UPLOAD_FIELD,
+            0,
+            [
+                'post_title' => __('Bombyx assistant avatar', 'bombyx-website-assistant'),
+            ],
+            [
+                'test_form' => false,
+                'mimes' => [
+                    'jpg|jpeg|jpe' => 'image/jpeg',
+                    'png' => 'image/png',
+                    'gif' => 'image/gif',
+                    'webp' => 'image/webp',
+                ],
+            ]
+        );
+
+        if (is_wp_error($attachment_id)) {
+            add_settings_error(
+                self::OPTION,
+                'avatar_upload_invalid',
+                $attachment_id->get_error_message()
+            );
+
+            return 0;
+        }
+
+        return (int) $attachment_id;
+    }
+
     public function render_settings_page(): void
     {
         if (! current_user_can('manage_options')) {
@@ -513,14 +755,14 @@ final class Bombyx_Website_Assistant
             <?php } elseif ($active_tab === 'scan') { ?>
                 <?php $this->render_site_scan_tab(); ?>
             <?php } else { ?>
-                <form action="options.php" method="post">
+                <form action="options.php" method="post" enctype="multipart/form-data">
                     <?php
                     settings_fields('bombyx_website_assistant');
                 ?>
                     <div class="bombyx-settings-layout">
                         <div class="bombyx-settings-layout__fields">
                             <?php
-                        do_settings_sections('bombyx-website-assistant');
+                        $this->render_assistant_settings_fields();
                 submit_button();
                 ?>
                         </div>
@@ -534,6 +776,101 @@ final class Bombyx_Website_Assistant
                 </form>
             <?php } ?>
         </div>
+        <?php
+    }
+
+    private function render_assistant_settings_fields(): void
+    {
+        ?>
+        <section class="bombyx-settings-section">
+            <h2><?php echo esc_html__('Assistant setup', 'bombyx-website-assistant'); ?></h2>
+            <?php $this->render_settings_intro(); ?>
+            <h3 class="bombyx-settings-subsection-title"><?php echo esc_html__('Launch button', 'bombyx-website-assistant'); ?></h3>
+            <p><?php echo esc_html__('Choose how visitors start a conversation from your site.', 'bombyx-website-assistant'); ?></p>
+            <table class="form-table" role="presentation">
+                <tbody>
+                    <?php
+                    $this->render_settings_row(__('Site-wide button', 'bombyx-website-assistant'), [$this, 'render_global_bubble_field']);
+                    $this->render_settings_row(__('Launcher button text', 'bombyx-website-assistant'), [$this, 'render_launcher_label_field']);
+                    $this->render_settings_row(__('Assistant avatar', 'bombyx-website-assistant'), [$this, 'render_assistant_avatar_field']);
+        ?>
+                </tbody>
+            </table>
+        </section>
+
+        <section class="bombyx-settings-section">
+            <h2><?php echo esc_html__('Chat copy', 'bombyx-website-assistant'); ?></h2>
+            <p><?php echo esc_html__('Set the words visitors see when the assistant opens.', 'bombyx-website-assistant'); ?></p>
+            <table class="form-table" role="presentation">
+                <tbody>
+                    <?php
+                    $this->render_settings_row(__('Assistant Name', 'bombyx-website-assistant'), [$this, 'render_assistant_title_field']);
+                    $this->render_settings_row(__('Welcome message', 'bombyx-website-assistant'), [$this, 'render_welcome_message_field']);
+                    $this->render_settings_row(__('Question placeholder', 'bombyx-website-assistant'), [$this, 'render_question_placeholder_field']);
+        ?>
+                </tbody>
+            </table>
+        </section>
+
+        <section class="bombyx-settings-section">
+            <h2><?php echo esc_html__('Look and feel', 'bombyx-website-assistant'); ?></h2>
+            <p><?php echo esc_html__('Match the assistant to the site design.', 'bombyx-website-assistant'); ?></p>
+            <table class="form-table" role="presentation">
+                <tbody>
+                    <?php
+                    $this->render_settings_row(__('Accent color', 'bombyx-website-assistant'), [$this, 'render_accent_color_field']);
+                    $this->render_settings_row(__('Accent text color', 'bombyx-website-assistant'), [$this, 'render_accent_text_color_field']);
+                    $this->render_settings_row(__('Background color', 'bombyx-website-assistant'), [$this, 'render_background_color_field']);
+                    $this->render_settings_row(__('Text color', 'bombyx-website-assistant'), [$this, 'render_text_color_field']);
+                    $this->render_settings_row(__('Launcher text size', 'bombyx-website-assistant'), [$this, 'render_launcher_font_size_field']);
+                    $this->render_settings_row(__('Launcher vertical padding', 'bombyx-website-assistant'), [$this, 'render_launcher_padding_y_field']);
+                    $this->render_settings_row(__('Launcher horizontal padding', 'bombyx-website-assistant'), [$this, 'render_launcher_padding_x_field']);
+                    $this->render_settings_row(__('Corners', 'bombyx-website-assistant'), [$this, 'render_corner_style_field']);
+        ?>
+                </tbody>
+            </table>
+        </section>
+
+        <section class="bombyx-settings-section">
+            <h2><?php echo esc_html__('Add it to a page', 'bombyx-website-assistant'); ?></h2>
+            <p><?php echo esc_html__('Use this when you want the assistant embedded inside page content.', 'bombyx-website-assistant'); ?></p>
+            <table class="form-table" role="presentation">
+                <tbody>
+                    <?php $this->render_settings_row(__('Shortcode', 'bombyx-website-assistant'), [$this, 'render_shortcode_field']); ?>
+                </tbody>
+            </table>
+        </section>
+
+        <details class="bombyx-settings-section bombyx-settings-section--advanced">
+            <summary>
+                <span class="bombyx-settings-section__summary-copy">
+                    <span><?php echo esc_html__('Advanced settings', 'bombyx-website-assistant'); ?></span>
+                    <small><?php echo esc_html__('Fine-tune window behavior, shared devices, feedback, and helpful openers.', 'bombyx-website-assistant'); ?></small>
+                </span>
+                <span class="bombyx-settings-section__summary-indicator" aria-hidden="true"></span>
+            </summary>
+            <table class="form-table" role="presentation">
+                <tbody>
+                    <?php
+                    $this->render_settings_row(__('Chat window size', 'bombyx-website-assistant'), [$this, 'render_chat_window_size_field']);
+                    $this->render_settings_row(__('Expand control', 'bombyx-website-assistant'), [$this, 'render_allow_expand_field']);
+                    $this->render_settings_row(__('Shared device mode', 'bombyx-website-assistant'), [$this, 'render_shared_device_mode_field']);
+                    $this->render_settings_row(__('Answer feedback', 'bombyx-website-assistant'), [$this, 'render_show_feedback_field']);
+                    $this->render_settings_row(__('Helpful opener', 'bombyx-website-assistant'), [$this, 'render_proactive_opener_field']);
+        ?>
+                </tbody>
+            </table>
+        </details>
+        <?php
+    }
+
+    private function render_settings_row(string $label, callable $callback): void
+    {
+        ?>
+        <tr>
+            <th scope="row"><?php echo esc_html($label); ?></th>
+            <td><?php call_user_func($callback); ?></td>
+        </tr>
         <?php
     }
 
@@ -832,11 +1169,11 @@ final class Bombyx_Website_Assistant
     public function render_settings_intro(): void
     {
         ?>
-        <p>
+        <p class="bombyx-settings-intro-copy">
             <?php echo esc_html__('Use these settings to control how the assistant looks and speaks on your website.', 'bombyx-website-assistant'); ?>
         </p>
         <?php if (! $this->has_verified_key($this->settings())) { ?>
-            <p>
+            <p class="bombyx-settings-intro-copy">
                 <?php echo esc_html__('First, connect your Bombyx key so visitors can get answers.', 'bombyx-website-assistant'); ?>
                 <a href="<?php echo esc_url(add_query_arg(['page' => 'bombyx-website-assistant-activation'], admin_url('admin.php'))); ?>"><?php echo esc_html__('Go to Key Activation.', 'bombyx-website-assistant'); ?></a>
             </p>
@@ -1030,16 +1367,7 @@ final class Bombyx_Website_Assistant
                 </form>
                 <p class="description"><?php echo esc_html($settings['site_scan_enabled'] === '1' ? __('Auto-refresh: on', 'bombyx-website-assistant') : __('Auto-refresh: off until the first check runs', 'bombyx-website-assistant')); ?></p>
                 <?php if ($settings['last_site_scan_status'] !== '') { ?>
-                    <p class="description">
-                        <?php
-                        printf(
-                            /* translators: 1: scan status, 2: scan timestamp. */
-                            esc_html__('Last refresh request: %1$s at %2$s', 'bombyx-website-assistant'),
-                            esc_html($settings['last_site_scan_status']),
-                            esc_html($settings['last_site_scan_at'])
-                        );
-                    ?>
-                    </p>
+                    <p class="description"><?php echo esc_html($this->site_scan_status_sentence($settings)); ?></p>
                 <?php } ?>
                 <?php if (! $is_active) { ?>
                     <p class="description"><?php echo esc_html__('Verify your Bombyx widget key before scanning.', 'bombyx-website-assistant'); ?></p>
@@ -1049,6 +1377,47 @@ final class Bombyx_Website_Assistant
             </div>
         </div>
         <?php
+    }
+
+    private function site_scan_status_sentence(array $settings): string
+    {
+        $time = $this->admin_time_sentence((string) ($settings['last_site_scan_at'] ?? ''));
+        $status = sanitize_key((string) ($settings['last_site_scan_status'] ?? ''));
+
+        if ($status === 'refresh_event_sent') {
+            return sprintf(
+                /* translators: %s is a formatted date and time. */
+                __('Last refresh request sent %s.', 'bombyx-website-assistant'),
+                $time
+            );
+        }
+
+        if (in_array($status, ['failed', 'refresh_event_failed', 'event_failed'], true)) {
+            return sprintf(
+                /* translators: %s is a formatted date and time. */
+                __('Last refresh attempt failed %s.', 'bombyx-website-assistant'),
+                $time
+            );
+        }
+
+        return sprintf(
+            /* translators: %s is a formatted date and time. */
+            __('Last refresh activity %s.', 'bombyx-website-assistant'),
+            $time
+        );
+    }
+
+    private function admin_time_sentence(string $timestamp): string
+    {
+        $time = $timestamp !== '' ? strtotime($timestamp) : false;
+
+        if (! $time) {
+            return __('recently', 'bombyx-website-assistant');
+        }
+
+        $format = trim((string) get_option('date_format').' '.(string) get_option('time_format'));
+
+        return wp_date($format !== '' ? $format : 'F j, Y g:i a', $time);
     }
 
     private function render_site_scan_sources_panel(array $sources, bool $is_active): void
@@ -1173,7 +1542,7 @@ final class Bombyx_Website_Assistant
             <option value="comfortable" <?php selected($settings['chat_window_size'], 'comfortable'); ?>><?php echo esc_html__('Comfortable (recommended)', 'bombyx-website-assistant'); ?></option>
             <option value="expanded" <?php selected($settings['chat_window_size'], 'expanded'); ?>><?php echo esc_html__('Expanded', 'bombyx-website-assistant'); ?></option>
         </select>
-        <p class="description"><?php echo esc_html__('On wide screens, the floating assistant opens as a right-side workspace. On medium screens this controls the floating overlay size. On phones it opens fullscreen.', 'bombyx-website-assistant'); ?></p>
+        <p class="description"><?php echo esc_html__('Controls the floating chat size on tablet and desktop. Phones still open fullscreen.', 'bombyx-website-assistant'); ?></p>
         <?php
     }
 
@@ -1189,27 +1558,15 @@ final class Bombyx_Website_Assistant
         <?php
     }
 
-    public function render_mobile_fullscreen_field(): void
-    {
-        $settings = $this->settings();
-        ?>
-        <label>
-            <input type="checkbox" name="<?php echo esc_attr(self::OPTION); ?>[mobile_fullscreen]" value="1" <?php checked($settings['mobile_fullscreen'], '1'); ?>>
-            <?php echo esc_html__('Phones open fullscreen automatically. Inline assistants stay in the page.', 'bombyx-website-assistant'); ?>
-        </label>
-        <p class="description"><?php echo esc_html__('The site-wide button and JavaScript embed adapt automatically across wide, medium, and phone viewports.', 'bombyx-website-assistant'); ?></p>
-        <?php
-    }
-
     public function render_shared_device_mode_field(): void
     {
         $settings = $this->settings();
         ?>
         <label>
             <input type="checkbox" name="<?php echo esc_attr(self::OPTION); ?>[shared_device_mode]" value="1" <?php checked($settings['shared_device_mode'], '1'); ?>>
-            <?php echo esc_html__('Reset the local visible chat after 15 minutes of inactivity.', 'bombyx-website-assistant'); ?>
+            <?php echo esc_html__('Clear the visible chat after 15 minutes of inactivity.', 'bombyx-website-assistant'); ?>
         </label>
-        <p class="description"><?php echo esc_html__('Use this for kiosks, public computers, or shared front-desk devices. Server-side transcripts, leads, and analytics are not deleted.', 'bombyx-website-assistant'); ?></p>
+        <p class="description"><?php echo esc_html__('Use this for kiosks, public computers, or shared front-desk devices. Saved transcripts, leads, and analytics remain available.', 'bombyx-website-assistant'); ?></p>
         <?php
     }
 
@@ -1220,9 +1577,9 @@ final class Bombyx_Website_Assistant
         <fieldset>
             <label>
                 <input type="checkbox" name="<?php echo esc_attr(self::OPTION); ?>[proactive_enabled]" value="1" <?php checked($settings['proactive_enabled'], '1'); ?>>
-                <?php echo esc_html__('Open with one helpful question when a visitor shows clear intent.', 'bombyx-website-assistant'); ?>
+                <?php echo esc_html__('Open with one helpful question when a visitor shows clear interest.', 'bombyx-website-assistant'); ?>
             </label>
-            <p class="description"><?php echo esc_html__('Bombyx can open sooner when a visitor scrolls, views a second page, or spends time on a service/product/pricing page. The fallback delay is used when no stronger signal appears. It remains one open-ended prompt per session by default.', 'bombyx-website-assistant'); ?></p>
+            <p class="description"><?php echo esc_html__('Bombyx can open after strong signals like scrolling, a second page view, or time spent on a key page. The fallback delay is used when no stronger signal appears.', 'bombyx-website-assistant'); ?></p>
             <p>
                 <label>
                     <?php echo esc_html__('Fallback delay', 'bombyx-website-assistant'); ?>
@@ -1257,7 +1614,7 @@ final class Bombyx_Website_Assistant
                 <?php echo esc_html__('Excluded paths', 'bombyx-website-assistant'); ?>
                 <textarea class="large-text code" rows="6" maxlength="2000" name="<?php echo esc_attr(self::OPTION); ?>[proactive_excluded_paths]"><?php echo esc_textarea($settings['proactive_excluded_paths']); ?></textarea>
             </label>
-            <p class="description"><?php echo esc_html__('One path per line. Openers should not ask yes/no questions, and Bombyx will not show them on these private or checkout-style paths.', 'bombyx-website-assistant'); ?></p>
+            <p class="description"><?php echo esc_html__('One path per line. Bombyx will not show helpful openers on these private, account, or checkout-style paths.', 'bombyx-website-assistant'); ?></p>
         </fieldset>
         <?php
     }
@@ -1289,7 +1646,46 @@ final class Bombyx_Website_Assistant
         $settings = $this->settings();
         ?>
         <input class="regular-text" type="text" maxlength="40" name="<?php echo esc_attr(self::OPTION); ?>[launcher_label]" value="<?php echo esc_attr($settings['launcher_label']); ?>" data-bombyx-text-setting="launcher_label">
-        <p class="description"><?php echo esc_html__('Text on the floating button visitors click to open chat.', 'bombyx-website-assistant'); ?></p>
+        <p class="description"><?php echo esc_html__('Text on the floating button visitors click.', 'bombyx-website-assistant'); ?></p>
+        <?php
+    }
+
+    public function render_assistant_avatar_field(): void
+    {
+        $settings = $this->settings();
+        $selected = $this->sanitize_assistant_avatar((string) $settings['assistant_avatar'], $settings);
+        $attachment_id = $this->assistant_avatar_attachment_id($settings);
+        $custom_url = $attachment_id > 0 ? wp_get_attachment_image_url($attachment_id, 'thumbnail') : '';
+        ?>
+        <div class="bombyx-avatar-options">
+            <?php foreach ($this->assistant_avatar_options($settings) as $key => $option) {
+                if ($key === self::CUSTOM_ASSISTANT_AVATAR) {
+                    continue;
+                }
+                ?>
+                <label class="bombyx-avatar-option">
+                    <input type="radio" name="<?php echo esc_attr(self::OPTION); ?>[assistant_avatar]" value="<?php echo esc_attr($key); ?>" data-bombyx-avatar-setting data-bombyx-avatar-url="<?php echo esc_url($this->assistant_avatar_url($key, $settings)); ?>" <?php checked($selected, $key); ?>>
+                    <span class="bombyx-avatar-option__image"><img src="<?php echo esc_url($this->assistant_avatar_url($key, $settings)); ?>" alt=""></span>
+                    <span><?php echo esc_html($option['label']); ?></span>
+                </label>
+            <?php } ?>
+            <label class="bombyx-avatar-option bombyx-avatar-option--upload">
+                <input type="radio" name="<?php echo esc_attr(self::OPTION); ?>[assistant_avatar]" value="<?php echo esc_attr(self::CUSTOM_ASSISTANT_AVATAR); ?>" data-bombyx-avatar-setting data-bombyx-custom-avatar-setting data-bombyx-avatar-url="<?php echo esc_url((string) $custom_url); ?>" <?php checked($selected, self::CUSTOM_ASSISTANT_AVATAR); ?> <?php disabled($custom_url === ''); ?>>
+                <span class="bombyx-avatar-option__image" data-bombyx-custom-avatar-image>
+                    <?php if ($custom_url) { ?>
+                        <img src="<?php echo esc_url((string) $custom_url); ?>" alt="">
+                    <?php } else { ?>
+                        B
+                    <?php } ?>
+                </span>
+                <span><?php echo esc_html__('Custom uploaded avatar', 'bombyx-website-assistant'); ?></span>
+            </label>
+        </div>
+        <input type="hidden" name="<?php echo esc_attr(self::OPTION); ?>[assistant_avatar_attachment_id]" value="<?php echo esc_attr((string) $attachment_id); ?>">
+        <p class="bombyx-avatar-upload-control">
+            <input type="file" name="<?php echo esc_attr(self::ASSISTANT_AVATAR_UPLOAD_FIELD); ?>" accept="image/png,image/jpeg,image/gif,image/webp" data-bombyx-avatar-upload>
+        </p>
+        <p class="description"><?php echo esc_html__('Upload a square PNG, JPG, GIF, or WebP image up to 2 MB. Saving a new upload selects it for the launcher, assistant messages, and preview.', 'bombyx-website-assistant'); ?></p>
         <?php
     }
 
@@ -1325,7 +1721,7 @@ final class Bombyx_Website_Assistant
         $settings = $this->settings();
         ?>
         <input class="regular-text" type="text" maxlength="80" name="<?php echo esc_attr(self::OPTION); ?>[assistant_title]" value="<?php echo esc_attr($settings['assistant_title']); ?>" data-bombyx-text-setting="assistant_title">
-        <p class="description"><?php echo esc_html__('Title at the top of the chat window.', 'bombyx-website-assistant'); ?></p>
+        <p class="description"><?php echo esc_html__('Name at the top of chat window.', 'bombyx-website-assistant'); ?></p>
         <?php
     }
 
@@ -1438,14 +1834,19 @@ final class Bombyx_Website_Assistant
             data-widget-key="<?php echo esc_attr($settings['widget_key']); ?>"
             data-widget-tokens="<?php echo esc_attr(wp_json_encode($preview_tokens)); ?>"
             data-default-launcher-label="<?php echo esc_attr($settings['launcher_label']); ?>"
+            data-assistant-avatar-url="<?php echo esc_url($this->assistant_avatar_url((string) $settings['assistant_avatar'], $settings)); ?>"
         >
             <h2><?php echo esc_html__('Live assistant preview', 'bombyx-website-assistant'); ?></h2>
             <p class="description"><?php echo esc_html__('Try the assistant here. Save changes when the preview looks right.', 'bombyx-website-assistant'); ?></p>
             <div class="bombyx-settings-preview__stage">
                 <div class="bombyx-settings-preview__launcher-wrap">
                     <span><?php echo esc_html__('Floating launcher', 'bombyx-website-assistant'); ?></span>
-                    <button type="button" class="bombyx-settings-preview__launcher" data-bombyx-preview-launcher><?php echo esc_html($settings['launcher_label']); ?></button>
+                    <button type="button" class="bombyx-settings-preview__launcher" data-bombyx-preview-launcher>
+                        <span class="bombyx-settings-preview__avatar bombyx-settings-preview__launcher-avatar"><img src="<?php echo esc_url($this->assistant_avatar_url((string) $settings['assistant_avatar'], $settings)); ?>" alt=""></span>
+                        <span data-bombyx-preview-launcher-label><?php echo esc_html($settings['launcher_label']); ?></span>
+                    </button>
                 </div>
+                <div class="bombyx-settings-preview__assistant-label"><?php echo esc_html__('Your Assistant', 'bombyx-website-assistant'); ?></div>
                 <div class="bombyx-settings-preview__modal" aria-label="<?php echo esc_attr__('Interactive preview of the Bombyx website assistant.', 'bombyx-website-assistant'); ?>">
                     <div class="bombyx-settings-preview__header">
                         <strong data-bombyx-preview-title><?php echo esc_html($settings['assistant_title']); ?></strong>
@@ -1484,7 +1885,10 @@ final class Bombyx_Website_Assistant
                         </div>
                     </div>
                     <div class="bombyx-settings-preview__messages" data-bombyx-preview-messages aria-live="polite">
-                        <div class="bombyx-settings-preview__bubble" data-bombyx-preview-welcome><?php echo esc_html($settings['welcome_message']); ?></div>
+                        <div class="bombyx-settings-preview__message bombyx-settings-preview__message--assistant" data-bombyx-preview-welcome-row>
+                            <span class="bombyx-settings-preview__avatar bombyx-settings-preview__message-avatar"><img src="<?php echo esc_url($this->assistant_avatar_url((string) $settings['assistant_avatar'], $settings)); ?>" alt=""></span>
+                            <div class="bombyx-settings-preview__bubble" data-bombyx-preview-welcome><?php echo esc_html($settings['welcome_message']); ?></div>
+                        </div>
                     </div>
                     <div class="bombyx-settings-preview__form">
                         <textarea rows="2" placeholder="<?php echo esc_attr($settings['question_placeholder']); ?>" data-bombyx-preview-question></textarea>
@@ -1874,7 +2278,7 @@ final class Bombyx_Website_Assistant
         $rating = sanitize_key((string) $request->get_param('rating'));
         $feedback_token = sanitize_text_field((string) $request->get_param('feedback_token'));
 
-        if ($key === '' || ! $message_id || ! in_array($rating, ['up', 'down'], true) || $feedback_token === '') {
+        if ($key === '' || ! $message_id || ! in_array($rating, ['up', 'down', 'none'], true) || $feedback_token === '') {
             return new WP_Error('bombyx_invalid_feedback', __('Valid feedback details are required.', 'bombyx-website-assistant'), ['status' => 400]);
         }
 
@@ -1890,6 +2294,7 @@ final class Bombyx_Website_Assistant
             'message_id' => $message_id,
             'rating' => $rating,
             'suggested_answer' => sanitize_textarea_field((string) $request->get_param('suggested_answer')),
+            'feedback_kind' => sanitize_key((string) $request->get_param('feedback_kind')),
             'feedback_issue' => sanitize_key((string) $request->get_param('feedback_issue')),
             'feedback_issue_label' => sanitize_text_field((string) $request->get_param('feedback_issue_label')),
             'feedback_token' => $feedback_token,
@@ -2176,7 +2581,7 @@ final class Bombyx_Website_Assistant
         $render_tokens = $this->create_rendered_widget_tokens($key, $render_page_url);
 
         return sprintf(
-            '<div class="bombyx-assistant bombyx-assistant--%1$s bombyx-assistant--initializing" data-widget-key="%2$s" data-rest-status="%3$s" data-rest-message="%4$s" data-rest-feedback="%5$s" data-accent-color="%6$s" data-accent-text-color="%7$s" data-background-color="%8$s" data-text-color="%9$s" data-corner-style="%10$s" data-show-feedback="%11$s" data-page-url="%12$s" data-display-mode="%1$s" data-launcher-label="%13$s" data-assistant-title="%14$s" data-welcome-message="%15$s" data-question-placeholder="%16$s" data-launcher-font-size="%17$s" data-launcher-padding-y="%18$s" data-launcher-padding-x="%19$s" data-inline-max-width="%20$s" data-inline-align="%21$s" data-inline-padding="%22$s" data-inline-min-height="%23$s" data-rest-proactive="%24$s" data-proactive-enabled="%25$s" data-proactive-delay-seconds="%26$s" data-proactive-cooldown-hours="%27$s" data-proactive-max-prompts-per-session="%28$s" data-proactive-use-page-history="%29$s" data-proactive-excluded-paths="%30$s" data-proactive-prompt-style="%31$s" data-rest-proactive-shown="%32$s" data-rest-proactive-dismissed="%33$s" data-window-size="%34$s" data-window-mode="%34$s" data-allow-expand="%35$s" data-mobile-mode="%36$s" data-widget-tokens="%38$s" data-rest-tokens="%39$s" data-rest-lead="%40$s" data-rest-lead-dismiss="%41$s" data-rest-dictation="%42$s" data-shared-device-mode="%43$s" data-rest-events="%44$s"><noscript>%37$s</noscript></div>',
+            '<div class="bombyx-assistant bombyx-assistant--%1$s bombyx-assistant--initializing" data-widget-key="%2$s" data-rest-status="%3$s" data-rest-message="%4$s" data-rest-feedback="%5$s" data-accent-color="%6$s" data-accent-text-color="%7$s" data-background-color="%8$s" data-text-color="%9$s" data-corner-style="%10$s" data-show-feedback="%11$s" data-page-url="%12$s" data-display-mode="%1$s" data-launcher-label="%13$s" data-assistant-title="%14$s" data-welcome-message="%15$s" data-question-placeholder="%16$s" data-launcher-font-size="%17$s" data-launcher-padding-y="%18$s" data-launcher-padding-x="%19$s" data-inline-max-width="%20$s" data-inline-align="%21$s" data-inline-padding="%22$s" data-inline-min-height="%23$s" data-rest-proactive="%24$s" data-proactive-enabled="%25$s" data-proactive-delay-seconds="%26$s" data-proactive-cooldown-hours="%27$s" data-proactive-max-prompts-per-session="%28$s" data-proactive-use-page-history="%29$s" data-proactive-excluded-paths="%30$s" data-proactive-prompt-style="%31$s" data-rest-proactive-shown="%32$s" data-rest-proactive-dismissed="%33$s" data-window-size="%34$s" data-window-mode="%34$s" data-allow-expand="%35$s" data-mobile-mode="%36$s" data-widget-tokens="%38$s" data-rest-tokens="%39$s" data-rest-lead="%40$s" data-rest-lead-dismiss="%41$s" data-rest-dictation="%42$s" data-shared-device-mode="%43$s" data-rest-events="%44$s" data-assistant-avatar="%45$s" data-assistant-avatar-url="%46$s" data-assistant-avatar-alt="%47$s"><noscript>%37$s</noscript></div>',
             esc_attr($display),
             esc_attr($key),
             esc_url(rest_url(self::REST_NAMESPACE.'/status')),
@@ -2220,7 +2625,10 @@ final class Bombyx_Website_Assistant
             esc_url(rest_url(self::REST_NAMESPACE.'/lead/dismiss')),
             esc_url(rest_url(self::REST_NAMESPACE.'/dictation')),
             esc_attr($settings['shared_device_mode'] === '1' ? '1' : '0'),
-            esc_url(rest_url(self::REST_NAMESPACE.'/events'))
+            esc_url(rest_url(self::REST_NAMESPACE.'/events')),
+            esc_attr($this->sanitize_assistant_avatar((string) $settings['assistant_avatar'], $settings)),
+            esc_url($this->assistant_avatar_url((string) $settings['assistant_avatar'], $settings)),
+            esc_attr($this->assistant_avatar_alt((string) $settings['assistant_avatar'], $settings))
         );
     }
 
@@ -4020,6 +4428,25 @@ final class Bombyx_Website_Assistant
             }
         }
 
+        if ($current_version < 8) {
+            $settings['assistant_avatar'] = $this->sanitize_assistant_avatar((string) ($settings['assistant_avatar'] ?? ''), $settings);
+            $settings['settings_schema_version'] = (string) self::SETTINGS_SCHEMA_VERSION;
+
+            if ($settings !== (array) get_option(self::OPTION, [])) {
+                update_option(self::OPTION, $settings);
+            }
+        }
+
+        if ($current_version < 9) {
+            $settings['assistant_avatar_attachment_id'] = (string) max(0, absint($settings['assistant_avatar_attachment_id'] ?? 0));
+            $settings['assistant_avatar'] = $this->sanitize_assistant_avatar((string) ($settings['assistant_avatar'] ?? ''), $settings);
+            $settings['settings_schema_version'] = (string) self::SETTINGS_SCHEMA_VERSION;
+
+            if ($settings !== (array) get_option(self::OPTION, [])) {
+                update_option(self::OPTION, $settings);
+            }
+        }
+
         return $settings;
     }
 
@@ -4047,6 +4474,8 @@ final class Bombyx_Website_Assistant
             'text_color' => '#111827',
             'corner_style' => 'rounded',
             'launcher_label' => 'Ask',
+            'assistant_avatar' => $this->default_assistant_avatar(),
+            'assistant_avatar_attachment_id' => '0',
             'launcher_font_size' => '14',
             'launcher_padding_y' => '13',
             'launcher_padding_x' => '18',

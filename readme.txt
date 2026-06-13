@@ -4,7 +4,7 @@ Tags: assistant, chat, ai, support, leads
 Requires at least: 6.6
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.155
+Stable tag: 1.0.171
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -77,6 +77,68 @@ Yes. The plugin requires a configured Bombyx Labs website assistant and widget k
 By default, only on frontend pages where the block or shortcode is rendered and the plugin is enabled. Site owners can also enable a site-wide floating bubble from Settings > Bombyx Assistant.
 
 == Changelog ==
+
+= 1.0.171 =
+
+* Places the Assistant Settings intro copy inside the first settings card and adds better Advanced settings label spacing.
+
+= 1.0.170 =
+
+* Makes the Advanced settings expand/collapse control explicit for mouse and keyboard users.
+
+= 1.0.169 =
+
+* Improves the simplified Assistant Settings preview layout and Advanced settings expand/collapse affordance.
+
+= 1.0.168 =
+
+* Tightens the simplified Assistant Settings layout on narrow WordPress admin screens.
+
+= 1.0.167 =
+
+* Simplifies the Assistant Settings screen with grouped sections and a collapsed Advanced settings area.
+* Makes the Page Scan refresh status read like a human date/time message.
+
+= 1.0.166 =
+
+* Clears page cache when assistant appearance settings change so logged-out visitors see updated avatars and labels.
+
+= 1.0.165 =
+
+* Adds custom assistant avatar uploads through the plugin settings page.
+
+= 1.0.164 =
+
+* Preserves review audit history when visitors clear an audit-linked thumbs-up.
+
+= 1.0.163 =
+
+* Lets visitors change or clear answer feedback while keeping owner review status in sync.
+
+= 1.0.162 =
+
+* Aligns the plugin runtime version with the published release version.
+* Keeps thumbs-down feedback marked as sent when the optional detail card is closed.
+
+= 1.0.160 =
+
+* Adds a built-in Bombyx Face avatar for the launcher, assistant messages, and settings preview.
+
+= 1.0.159 =
+
+* Keeps dictation from getting stuck in the recording waveform after the visitor taps the check mark.
+
+= 1.0.158 =
+
+* Shows dictation progress and transcription errors inside the assistant control instead of hiding them from visitors.
+
+= 1.0.157 =
+
+* Keeps assistant source dropdowns inside narrow sidecar iframe embeds.
+
+= 1.0.156 =
+
+* Keeps mobile sidekick chat messages scrolling above a bottom-pinned composer.
 
 = 1.0.155 =
 

@@ -108,6 +108,59 @@
         return wrap;
     }
 
+    function createAvatarImage(url) {
+        var image = document.createElement('img');
+        image.src = url;
+        image.alt = '';
+        image.draggable = false;
+        image.setAttribute('aria-hidden', 'true');
+        image.onerror = function () {
+            image.hidden = true;
+            if (image.parentNode && image.parentNode.classList) {
+                image.parentNode.classList.add('bombyx-assistant__avatar--fallback');
+            }
+        };
+
+        return image;
+    }
+
+    function createAssistantAvatar(messages, sizeClass) {
+        var avatar = document.createElement('span');
+        avatar.className = 'bombyx-assistant__avatar ' + sizeClass;
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.textContent = 'B';
+
+        var url = messages && messages.__assistantAvatarUrl ? messages.__assistantAvatarUrl : '';
+        if (url) {
+            var image = createAvatarImage(url);
+            image.onerror = function () {
+                image.hidden = true;
+                avatar.classList.add('bombyx-assistant__avatar--fallback');
+                avatar.textContent = 'B';
+            };
+            avatar.textContent = '';
+            avatar.appendChild(image);
+        } else {
+            avatar.classList.add('bombyx-assistant__avatar--fallback');
+        }
+
+        return avatar;
+    }
+
+    function wrapBubbleForRole(messages, bubble, role) {
+        var wrapper = document.createElement('div');
+        wrapper.className = 'bombyx-assistant__message bombyx-assistant__message--' + (role === 'user' ? 'user' : 'assistant');
+
+        if (role === 'assistant') {
+            wrapper.appendChild(createAssistantAvatar(messages, 'bombyx-assistant__message-avatar'));
+        }
+
+        wrapper.appendChild(bubble);
+        bubble.__messageWrapper = wrapper;
+
+        return wrapper;
+    }
+
     function setBubbleAttachmentStatus(bubble, status) {
         if (!bubble || !bubble.querySelectorAll) {
             return;
@@ -159,7 +212,7 @@
             }
         }
 
-        messages.appendChild(bubble);
+        messages.appendChild(wrapBubbleForRole(messages, bubble, role));
         if (role === 'assistant' && meta && meta.forcePanelOpen && typeof messages.closest === 'function') {
             var ownerPanel = messages.closest('.bombyx-assistant__panel');
             if (ownerPanel) {
@@ -215,7 +268,7 @@
         bubble.__workingStageIndex = -1;
         bubble.__workingTimerIds = [];
 
-        messages.appendChild(bubble);
+        messages.appendChild(wrapBubbleForRole(messages, bubble, 'assistant'));
         bubble.__workingStages = stages;
         updateWorkingBubble(bubble, 0);
 
@@ -244,8 +297,12 @@
         bubble.__workingSubline.textContent = stage.subline;
         bubble.__workingSubline.hidden = !stage.subline;
 
-        if (bubble.parentNode) {
-            scrollMessagesToBottom(bubble.parentNode);
+        var scrollContainer = bubble.__messageWrapper && bubble.__messageWrapper.parentNode
+            ? bubble.__messageWrapper.parentNode
+            : bubble.parentNode;
+
+        if (scrollContainer) {
+            scrollMessagesToBottom(scrollContainer);
         }
     }
 
@@ -259,6 +316,12 @@
                 window.clearTimeout(timerId);
             });
             bubble.__workingTimerIds = [];
+        }
+
+        var wrapper = bubble.__messageWrapper;
+        if (wrapper && wrapper.parentNode) {
+            wrapper.parentNode.removeChild(wrapper);
+            return;
         }
 
         if (bubble.parentNode) {
@@ -613,6 +676,12 @@
         return contextUrl(renderedPageUrl) || contextUrl(fallbackUrl);
     }
 
+    function normalizeFeedbackRating(value) {
+        value = text(value).trim();
+
+        return value === 'up' || value === 'down' ? value : 'none';
+    }
+
     function feedbackMetaForStoredMessage(message, config) {
         config = config || {};
 
@@ -626,8 +695,11 @@
             pageUrl: config.pageUrl,
             showFeedback: config.showFeedback,
             sourceLinks: normalizedSourceLinks(message && message.sourceLinks),
+            feedbackRating: normalizeFeedbackRating(message && message.feedbackRating),
+            feedbackHasDetail: !!(message && message.feedbackHasDetail),
             onFeedbackOpen: config.onFeedbackOpen,
-            onFeedbackClose: config.onFeedbackClose
+            onFeedbackClose: config.onFeedbackClose,
+            onFeedbackStateChanged: config.onFeedbackStateChanged
         };
     }
 
@@ -655,6 +727,8 @@
             addWorkingBubble: addWorkingBubble,
             updateWorkingBubble: updateWorkingBubble,
             removeWorkingBubble: removeWorkingBubble,
+            createAssistantAvatar: createAssistantAvatar,
+            addBubble: addBubble,
             renderFormattedAnswer: renderFormattedAnswer,
             answerHasInlineSourceLink: answerHasInlineSourceLink,
             isPanelOpen: isPanelOpen,
@@ -662,6 +736,7 @@
             feedbackMetaForStoredMessage: feedbackMetaForStoredMessage,
             feedbackPayload: feedbackPayload,
             feedbackIssueChoices: feedbackIssueChoices,
+            normalizeFeedbackRating: normalizeFeedbackRating,
             assistantTriggerFromEvent: assistantTriggerFromEvent,
             triggerAllowsWidget: triggerAllowsWidget,
             triggerWantsFocus: triggerWantsFocus
@@ -694,6 +769,9 @@
     function feedbackControls(meta) {
         var wrap = document.createElement('div');
         wrap.className = 'bombyx-assistant__feedback';
+        var currentRating = normalizeFeedbackRating(meta && meta.feedbackRating);
+        var downvoteHasDetail = !!(meta && meta.feedbackHasDetail);
+        var busy = false;
 
         var good = document.createElement('button');
         good.type = 'button';
@@ -715,22 +793,122 @@
         weak.setAttribute('aria-pressed', 'false');
         weak.title = 'Needs work';
 
-        good.addEventListener('click', function () {
-            good.disabled = true;
-            weak.disabled = true;
-            sendFeedback(meta, 'up', '').then(function () {
-                wrap.classList.add('bombyx-assistant__feedback--saved');
-                good.setAttribute('aria-pressed', 'true');
-                good.innerHTML = good.dataset.selectedIcon;
+        function syncButtons() {
+            good.disabled = busy;
+            weak.disabled = busy;
+            good.setAttribute('aria-pressed', currentRating === 'up' ? 'true' : 'false');
+            weak.setAttribute('aria-pressed', currentRating === 'down' ? 'true' : 'false');
+            good.innerHTML = currentRating === 'up' ? good.dataset.selectedIcon : feedbackIcon('up', false);
+            weak.innerHTML = currentRating === 'down' ? weak.dataset.selectedIcon : feedbackIcon('down', false);
+            wrap.classList.toggle('bombyx-assistant__feedback--saved', currentRating !== 'none');
+        }
+
+        function setBusy(value) {
+            busy = !!value;
+            syncButtons();
+        }
+
+        function closeOpenFeedbackCard() {
+            var existing = wrap.parentNode ? wrap.parentNode.querySelector('.bombyx-assistant__feedback-card') : null;
+            if (!existing) {
+                return;
+            }
+            if (typeof existing.__bombyxReleaseFeedbackScroll === 'function') {
+                existing.__bombyxReleaseFeedbackScroll();
+            }
+            existing.remove();
+            if (meta && typeof meta.onFeedbackClose === 'function') {
+                meta.onFeedbackClose(existing);
+            }
+        }
+
+        function setRatingState(rating, hasDetail) {
+            currentRating = normalizeFeedbackRating(rating);
+            downvoteHasDetail = currentRating === 'down' && !!hasDetail;
+            if (meta) {
+                meta.feedbackRating = currentRating;
+                meta.feedbackHasDetail = downvoteHasDetail;
+            }
+            if (meta && typeof meta.onFeedbackStateChanged === 'function') {
+                meta.onFeedbackStateChanged(currentRating, downvoteHasDetail);
+            }
+            syncButtons();
+        }
+
+        function clearInitialDownvoteState() {
+            if (!meta) {
+                return;
+            }
+            meta.__bombyxInitialDownvoteStatus = 'cleared';
+            meta.__bombyxInitialDownvotePromise = null;
+        }
+
+        function waitForInitialDownvote() {
+            return meta && meta.__bombyxInitialDownvotePromise && meta.__bombyxInitialDownvoteStatus === 'pending'
+                ? meta.__bombyxInitialDownvotePromise.catch(function () {
+                    return null;
+                })
+                : Promise.resolve(null);
+        }
+
+        function sendRating(rating) {
+            setBusy(true);
+            wrap.classList.remove('bombyx-assistant__feedback--error');
+
+            return waitForInitialDownvote().then(function () {
+                return sendFeedback(meta, rating, '', rating === 'down' ? {feedback_kind: 'rating_only'} : {});
+            }).then(function (data) {
+                var storedRating = data && data.rating ? normalizeFeedbackRating(data.rating) : rating;
+                if (storedRating !== 'down') {
+                    clearInitialDownvoteState();
+                    closeOpenFeedbackCard();
+                    clearFeedbackSummaries(wrap.parentNode);
+                }
+                setRatingState(storedRating, false);
             }).catch(function () {
-                good.disabled = false;
-                weak.disabled = false;
                 wrap.classList.add('bombyx-assistant__feedback--error');
+            }).finally(function () {
+                setBusy(false);
             });
+        }
+
+        if (meta) {
+            meta.__bombyxSetFeedbackState = setRatingState;
+            meta.__bombyxClearBlankDownvote = function () {
+                if (downvoteHasDetail) {
+                    return Promise.reject(new Error('Feedback details have already been sent.'));
+                }
+
+                return sendRating('none');
+            };
+        }
+
+        good.addEventListener('click', function () {
+            if (busy) {
+                return;
+            }
+
+            sendRating(currentRating === 'up' ? 'none' : 'up');
         });
 
         weak.addEventListener('click', function () {
+            if (busy) {
+                return;
+            }
+
             var existing = wrap.parentNode ? wrap.parentNode.querySelector('.bombyx-assistant__feedback-card') : null;
+            if (currentRating === 'down') {
+                if (downvoteHasDetail) {
+                    if (existing && typeof existing.scrollIntoView === 'function') {
+                        existing.scrollIntoView({block: 'nearest'});
+                    }
+                    return;
+                }
+
+                sendRating('none');
+                return;
+            }
+
             if (existing) {
                 if (typeof existing.scrollIntoView === 'function') {
                     existing.scrollIntoView({block: 'nearest'});
@@ -738,11 +916,15 @@
                 return;
             }
 
-            weak.disabled = true;
-            good.disabled = true;
-            weak.setAttribute('aria-pressed', 'true');
-            weak.innerHTML = weak.dataset.selectedIcon;
+            var previousRating = currentRating;
+            var previousHasDetail = downvoteHasDetail;
+            setRatingState('down', false);
             clearFeedbackSummaries(wrap.parentNode);
+            ensureDownvoteFlagged(meta, wrap).then(function () {
+                setRatingState('down', false);
+            }).catch(function () {
+                setRatingState(previousRating, previousHasDetail);
+            });
             var card = feedbackCard(meta, wrap, good, weak);
             wrap.insertAdjacentElement('afterend', card);
             if (meta && typeof meta.onFeedbackOpen === 'function') {
@@ -751,6 +933,7 @@
             card.__bombyxReleaseFeedbackScroll = keepFeedbackCardInView(card);
         });
 
+        syncButtons();
         wrap.appendChild(good);
         wrap.appendChild(weak);
 
@@ -848,6 +1031,10 @@
                 return 'Feedback closed without sending.';
             }
 
+            if (!details || !details.feedback_issue) {
+                return 'Feedback sent. The site owner will review it.';
+            }
+
             var issue = feedbackIssueLabel(details);
             var note = text(suggestedAnswer).trim();
             var selected = issue === 'Other' && note
@@ -925,11 +1112,11 @@
             if (feedbackWrap) {
                 feedbackWrap.classList.add('bombyx-assistant__feedback--saved');
             }
-            if (goodButton) {
-                goodButton.disabled = true;
-            }
-            if (weakButton) {
-                weakButton.disabled = true;
+            if (meta) {
+                meta.__bombyxInitialDownvoteStatus = 'saved';
+                if (typeof meta.__bombyxSetFeedbackState === 'function') {
+                    meta.__bombyxSetFeedbackState('down', true);
+                }
             }
             setBusy(true);
             close.disabled = false;
@@ -943,7 +1130,15 @@
             error.hidden = true;
             textarea.removeAttribute('aria-invalid');
 
-            sendFeedback(meta, 'down', suggestedAnswer || '', details).then(function () {
+            var initialDownvote = meta && meta.__bombyxInitialDownvotePromise
+                ? meta.__bombyxInitialDownvotePromise.catch(function () {
+                    return null;
+                })
+                : Promise.resolve(null);
+
+            initialDownvote.then(function () {
+                return sendFeedback(meta, 'down', suggestedAnswer || '', details);
+            }).then(function () {
                 showSuccess(details && details.feedback_issue === 'other'
                     ? 'Thanks. The site owner can review your suggestion.'
                     : 'Thanks. The team can review this feedback.', details, suggestedAnswer);
@@ -988,6 +1183,17 @@
 
         close.addEventListener('click', function () {
             if (!card.classList.contains('bombyx-assistant__feedback-card--saved')) {
+                var initialDownvoteStatus = meta && meta.__bombyxInitialDownvoteStatus;
+                if (initialDownvoteStatus === 'pending' || initialDownvoteStatus === 'saved') {
+                    if (meta && typeof meta.__bombyxClearBlankDownvote === 'function') {
+                        setBusy(true);
+                        meta.__bombyxClearBlankDownvote().finally(function () {
+                            dismissCard();
+                        });
+                        return;
+                    }
+                }
+
                 if (goodButton) {
                     goodButton.disabled = false;
                 }
@@ -996,7 +1202,6 @@
                     weakButton.setAttribute('aria-pressed', 'false');
                     weakButton.innerHTML = feedbackIcon('down', false);
                 }
-                appendFeedbackSummary(null, '', false);
             }
             dismissCard();
         });
@@ -1052,6 +1257,36 @@
         schedule();
 
         return release;
+    }
+
+    function ensureDownvoteFlagged(meta, feedbackWrap) {
+        if (!meta) {
+            return Promise.reject(new Error('Feedback metadata is missing.'));
+        }
+
+        if (meta.__bombyxInitialDownvotePromise && meta.__bombyxInitialDownvoteStatus !== 'failed') {
+            return meta.__bombyxInitialDownvotePromise;
+        }
+
+        meta.__bombyxInitialDownvoteStatus = 'pending';
+        meta.__bombyxInitialDownvotePromise = sendFeedback(meta, 'down', '', {
+            feedback_kind: 'rating_only'
+        }).then(function (data) {
+            meta.__bombyxInitialDownvoteStatus = 'saved';
+            if (feedbackWrap) {
+                feedbackWrap.classList.remove('bombyx-assistant__feedback--error');
+                feedbackWrap.classList.add('bombyx-assistant__feedback--saved');
+            }
+            return data;
+        }).catch(function (error) {
+            meta.__bombyxInitialDownvoteStatus = 'failed';
+            if (feedbackWrap) {
+                feedbackWrap.classList.add('bombyx-assistant__feedback--error');
+            }
+            throw error;
+        });
+
+        return meta.__bombyxInitialDownvotePromise;
     }
 
     function sendFeedback(meta, rating, suggestedAnswer, details) {
@@ -1471,6 +1706,8 @@
                     item.messageId = text(message.messageId || '');
                     item.feedbackToken = text(message.feedbackToken || '');
                     item.sourceLinks = normalizedSourceLinks(message.sourceLinks);
+                    item.feedbackRating = normalizeFeedbackRating(message.feedbackRating);
+                    item.feedbackHasDetail = !!message.feedbackHasDetail;
                 }
 
                 return item;
@@ -1522,6 +1759,8 @@
             item.messageId = meta.messageId || '';
             item.feedbackToken = meta.feedbackToken || '';
             item.sourceLinks = normalizedSourceLinks(meta.sourceLinks);
+            item.feedbackRating = normalizeFeedbackRating(meta.feedbackRating);
+            item.feedbackHasDetail = !!meta.feedbackHasDetail;
         }
 
         history.push(item);
@@ -1529,6 +1768,21 @@
             history.splice(0, history.length - 40);
         }
         saveStoredMessages(key, history);
+    }
+
+    function rememberFeedbackState(key, history, messageId, rating, hasDetail) {
+        if (!messageId || !Array.isArray(history)) {
+            return;
+        }
+
+        for (var index = history.length - 1; index >= 0; index -= 1) {
+            if (history[index] && text(history[index].messageId) === text(messageId)) {
+                history[index].feedbackRating = normalizeFeedbackRating(rating);
+                history[index].feedbackHasDetail = !!hasDetail;
+                saveStoredMessages(key, history);
+                return;
+            }
+        }
     }
 
     function afterStableInitialRender(callback) {
@@ -1628,6 +1882,9 @@
         var radius = cornerStyle === 'square' ? '0px' : (cornerStyle === 'soft' ? '8px' : '16px');
         var launcherLabel = text(root.dataset.launcherLabel || 'Ask').trim() || 'Ask';
         var assistantTitle = text(root.dataset.assistantTitle || 'Website assistant').trim() || 'Website assistant';
+        var assistantAvatar = text(root.dataset.assistantAvatar || 'bombyx-face').trim() || 'bombyx-face';
+        var assistantAvatarUrl = text(root.dataset.assistantAvatarUrl || '').trim();
+        var assistantAvatarAlt = text(root.dataset.assistantAvatarAlt || 'Assistant avatar').trim() || 'Assistant avatar';
         var welcomeMessage = text(root.dataset.welcomeMessage || 'Hi, I can help answer questions about this website.').trim() || 'Hi, I can help answer questions about this website.';
         var questionPlaceholder = text(root.dataset.questionPlaceholder || 'Ask a question').trim() || 'Ask a question';
         var launcherFontSize = boundedNumber(root.dataset.launcherFontSize, 14, 10, 28);
@@ -2502,7 +2759,15 @@
             launcher = document.createElement('button');
             launcher.type = 'button';
             launcher.className = 'bombyx-assistant__launcher';
-            launcher.textContent = launcherLabel;
+            launcher.dataset.assistantAvatar = assistantAvatar;
+            launcher.appendChild(createAssistantAvatar({
+                __assistantAvatarUrl: assistantAvatarUrl,
+                __assistantAvatarAlt: assistantAvatarAlt
+            }, 'bombyx-assistant__launcher-avatar'));
+            var launcherLabelNode = document.createElement('span');
+            launcherLabelNode.className = 'bombyx-assistant__launcher-label';
+            launcherLabelNode.textContent = launcherLabel;
+            launcher.appendChild(launcherLabelNode);
             launcher.setAttribute('aria-expanded', 'false');
         }
 
@@ -2527,6 +2792,9 @@
         var messages = document.createElement('div');
         messages.className = 'bombyx-assistant__messages';
         messages.setAttribute('aria-live', 'polite');
+        messages.__assistantAvatarKey = assistantAvatar;
+        messages.__assistantAvatarUrl = assistantAvatarUrl;
+        messages.__assistantAvatarAlt = assistantAvatarAlt;
         if (history.length) {
             history.forEach(function (message) {
                 addBubble(messages, message.content, message.role, message.role === 'assistant'
@@ -2538,7 +2806,10 @@
                         pageUrl: renderedPageUrl,
                         showFeedback: showFeedback,
                         onFeedbackOpen: setFeedbackCaptureActive,
-                        onFeedbackClose: clearFeedbackCaptureActive
+                        onFeedbackClose: clearFeedbackCaptureActive,
+                        onFeedbackStateChanged: function (rating, hasDetail) {
+                            rememberFeedbackState(historyStorageKey, history, message.messageId, rating, hasDetail);
+                        }
                     })
                     : null);
             });
@@ -3024,10 +3295,16 @@
             var transcriptionInFlight = false;
             var activeAbortController = null;
             var retryTimerId = null;
+            var recorderStopFallbackId = null;
+            var recorderStopHandled = false;
             var maxTranscriptionAttempts = 4;
             var attemptTimeoutMs = 75000;
 
             function stopTracks() {
+                if (recorderStopFallbackId) {
+                    window.clearTimeout(recorderStopFallbackId);
+                    recorderStopFallbackId = null;
+                }
                 if (timerId) {
                     window.clearInterval(timerId);
                     timerId = null;
@@ -3045,6 +3322,7 @@
             function setState(state, message) {
                 var dictationActive = state === 'recording' || state === 'transcribing' || state === 'starting' || state === 'retry';
                 wrap.dataset.state = state;
+                wrap.classList.toggle('bombyx-assistant__dictation--has-status', !!message);
                 formRow.classList.toggle('bombyx-assistant__input-row--dictation-active', dictationActive);
                 input.hidden = dictationActive;
                 submit.hidden = dictationActive || !composerHasContent();
@@ -3056,6 +3334,18 @@
                 accept.disabled = state === 'transcribing' || transcriptionInFlight;
                 spinner.hidden = state !== 'transcribing';
                 status.textContent = message || '';
+            }
+
+            function requestRecorderData() {
+                if (!mediaRecorder || mediaRecorder.state === 'inactive' || !mediaRecorder.requestData) {
+                    return;
+                }
+
+                try {
+                    mediaRecorder.requestData();
+                } catch (error) {
+                    void error;
+                }
             }
 
             function updateTimer() {
@@ -3313,6 +3603,42 @@
                 });
             }
 
+            function handleRecorderStop(mimeType) {
+                if (recorderStopHandled) {
+                    return;
+                }
+
+                recorderStopHandled = true;
+                var type = mimeType || (mediaRecorder && mediaRecorder.mimeType) || 'audio/webm';
+                var blob = new Blob(chunks, {type: type});
+                var seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+                stopTracks();
+
+                if (cancelled) {
+                    discardPendingDictation();
+                    input.disabled = false;
+                    submit.disabled = false;
+                    setState('idle', '');
+                    return;
+                }
+
+                pendingDictationBlob = blob;
+                pendingDictationSeconds = seconds;
+                transcribePendingDictation();
+            }
+
+            function armRecorderStopFallback(mimeType) {
+                if (recorderStopFallbackId) {
+                    window.clearTimeout(recorderStopFallbackId);
+                }
+
+                recorderStopFallbackId = window.setTimeout(function () {
+                    recorderStopFallbackId = null;
+                    emitAssistantEvent('dictation_stop_timeout', {});
+                    handleRecorderStop(mimeType);
+                }, 2200);
+            }
+
             function stopAndTranscribe() {
                 if (transcriptionInFlight) {
                     return;
@@ -3322,6 +3648,10 @@
                     return;
                 }
                 if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                    var type = mediaRecorder.mimeType || 'audio/webm';
+                    setState('transcribing', 'Preparing audio...');
+                    requestRecorderData();
+                    armRecorderStopFallback(type);
                     mediaRecorder.stop();
                 }
             }
@@ -3333,6 +3663,7 @@
                 }
                 cancelled = true;
                 if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                    armRecorderStopFallback(mediaRecorder.mimeType || 'audio/webm');
                     mediaRecorder.stop();
                 } else {
                     stopTracks();
@@ -3355,32 +3686,18 @@
                     stream = nextStream;
                     var mimeType = widgetSupportedDictationMimeType();
                     mediaRecorder = mimeType ? new MediaRecorder(stream, {mimeType: mimeType}) : new MediaRecorder(stream);
+                    recorderStopHandled = false;
 
                     mediaRecorder.addEventListener('dataavailable', function (event) {
                         if (event.data && event.data.size > 0) chunks.push(event.data);
                     });
 
                     mediaRecorder.addEventListener('stop', function () {
-                        var type = mediaRecorder.mimeType || mimeType || 'audio/webm';
-                        var blob = new Blob(chunks, {type: type});
-                        var seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-                        stopTracks();
-
-                        if (cancelled) {
-                            discardPendingDictation();
-                            input.disabled = false;
-                            submit.disabled = false;
-                            setState('idle', '');
-                            return;
-                        }
-
-                        pendingDictationBlob = blob;
-                        pendingDictationSeconds = seconds;
-                        transcribePendingDictation();
+                        handleRecorderStop(mediaRecorder.mimeType || mimeType || 'audio/webm');
                     }, {once: true});
 
                     startedAt = Date.now();
-                    mediaRecorder.start();
+                    mediaRecorder.start(1000);
                     updateTimer();
                     timerId = window.setInterval(updateTimer, 250);
                     autoStopId = window.setTimeout(stopAndTranscribe, maxSeconds * 1000);
@@ -4343,6 +4660,9 @@
                         onFeedbackOpen: setFeedbackCaptureActive,
                         onFeedbackClose: clearFeedbackCaptureActive,
                         onFeedbackSent: function (rating, suggestedAnswer, details) {
+                            if (rating === 'none') {
+                                return;
+                            }
                             emitAssistantEvent(rating === 'up' ? 'feedback_positive' : 'feedback_negative', {
                                 feedback_issue: details && details.feedback_issue ? details.feedback_issue : ''
                             }, {messageId: data.message_id, pageContext: pageContext});
@@ -4351,6 +4671,9 @@
                                     feedback_issue: details && details.feedback_issue ? details.feedback_issue : ''
                                 }, {messageId: data.message_id, pageContext: pageContext});
                             }
+                        },
+                        onFeedbackStateChanged: function (rating, hasDetail) {
+                            rememberFeedbackState(historyStorageKey, history, data.message_id, rating, hasDetail);
                         }
                     };
                     addBubble(messages, answer, 'assistant', answerMeta);

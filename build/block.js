@@ -74,6 +74,18 @@
         );
     }
 
+    function assistantAvatar(className) {
+        var url = setting('assistantAvatarUrl', '');
+
+        return el(
+            'span',
+            { className: 'bombyx-assistant__avatar ' + className, 'aria-hidden': 'true' },
+            url
+                ? el('img', { src: url, alt: '', draggable: false })
+                : 'B'
+        );
+    }
+
     function resetColor(setAttributes, key) {
         var update = {};
         update[key] = '';
@@ -369,11 +381,16 @@
                             { className: 'bombyx-assistant__messages' },
                             el(
                                 'div',
-                                { className: 'bombyx-assistant__bubble' },
+                                { className: 'bombyx-assistant__message bombyx-assistant__message--assistant' },
+                                assistantAvatar('bombyx-assistant__message-avatar'),
                                 el(
                                     'div',
-                                    { className: 'bombyx-assistant__answer' },
-                                    el('p', {}, welcome)
+                                    { className: 'bombyx-assistant__bubble' },
+                                    el(
+                                        'div',
+                                        { className: 'bombyx-assistant__answer' },
+                                        el('p', {}, welcome)
+                                    )
                                 )
                             )
                         ),
