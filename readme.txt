@@ -4,7 +4,7 @@ Tags: assistant, chat, ai, support, leads
 Requires at least: 6.6
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.0.171
+Stable tag: 1.0.194
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -23,8 +23,8 @@ External service disclosure:
 * This plugin connects to the Bombyx Labs service at https://bombyxlabs.com.
 * A Bombyx Labs account and configured website assistant are required.
 * Visitor questions, the sanitized current page URL, the site URL, short-lived rendered page tokens, and a pseudonymous visitor/session identifier are sent to Bombyx Labs so the assistant can answer and report first-party assistant usage to the organization owner. Rendered page tokens are scoped by widget key, action, sanitized page URL, expiration, and per-action use limits; the site scan/proxy signing secret is never rendered in public markup.
-* The plugin sends privacy-safe assistant analytics events for impressions, opens, closes, active visible time, source-link clicks, feedback, lead-card lifecycle, dictation lifecycle, attachment use, and helpful opener lifecycle. These analytics events do not include visitor message text, lead field values, query strings, fragments, private page paths, private page content, passwords, tokens, payment details, or customer email/phone values.
-* If helpful openers are enabled, the plugin may send sanitized page URL, redacted page title, referrer domain or same-site referrer path, active visible time on page, scroll depth, recent same-site page trail, helpful opener fields, and shown/dismissed/responded lifecycle events to Bombyx Labs to decide whether to show one helpful opener and measure whether it was used. It does not send form values, query strings, fragments, private page paths, or private page content for helpful openers. Helpful openers are supported for the site-wide bubble, not inline block embeds.
+* The plugin sends privacy-safe assistant analytics events for impressions, opens, closes, active visible time, source-link clicks, feedback, lead-card lifecycle, dictation lifecycle, attachment use, and Assistant Presence lifecycle. These analytics events do not include visitor message text, lead field values, query strings, fragments, private page paths, private page content, passwords, tokens, payment details, or customer email/phone values.
+* Assistant Presence may send a sanitized page URL, redacted page title, sanitized referrer, and a bounded same-site page trail to select a previously compiled Assistant Moment. Selection and display make no live AI request. Presence works in the site-wide bubble and inline block embeds, stores no unsolicited Moment in chat history, and stops for the browser session when the visitor begins interacting.
 * When an administrator starts a page scan, readable public WordPress page and post content and related URLs/titles are made available to Bombyx Labs so the assistant can use them as training material.
 * When readable public pages or posts are saved, published, unpublished, trashed, or deleted, the plugin sends a signed refresh event to Bombyx Labs so training material can stay current.
 * The plugin does not load executable JavaScript from Bombyx Labs.
@@ -77,6 +77,95 @@ Yes. The plugin requires a configured Bombyx Labs website assistant and widget k
 By default, only on frontend pages where the block or shortcode is rendered and the plugin is enabled. Site owners can also enable a site-wide floating bubble from Settings > Bombyx Assistant.
 
 == Changelog ==
+
+= 1.0.194 =
+
+* Keeps the settings preview launcher label matched to the accent text color.
+
+= 1.0.193 =
+
+* Keeps Assistant Presence cards in the same lower-screen launcher slot on desktop and mobile.
+
+= 1.0.192 =
+
+* Uses the server-reviewed complete Presence statement and hides malformed or incomplete messages.
+
+= 1.0.191 =
+
+* Presents each Assistant Presence message as one concise Did you know that statement.
+
+= 1.0.190 =
+
+* Simplifies Assistant Presence to one short Did you know message and one text-aligned Learn more action.
+
+= 1.0.188 =
+
+* Makes Assistant Presence tips smaller and calmer on mobile, simplifies the actions, replaces the launcher while a tip is visible, and waits until visitors have had time to orient themselves.
+
+= 1.0.187 =
+
+* Prevents empty Assistant Presence avatar URLs from resolving to the current page and preserves the avatar-free layout cleanly.
+
+= 1.0.186 =
+
+* Adds the shared Assistant Presence runtime for bubble and inline assistants, with session-only stop behavior, transient visitor-facing Moments, and signed lifecycle proxy requests.
+
+= 1.0.185 =
+
+* Adds Property Assistant privacy consent, rich evidence cards, and shared Laravel/WordPress runtime parity.
+
+= 1.0.184 =
+
+* Sends assistant analytics events directly to the Laravel widget events endpoint so cached WordPress pages do not reuse expired page tokens.
+
+= 1.0.183 =
+
+* Reserves desktop sidecar space with document margin so host pages do not paint underneath the assistant.
+
+= 1.0.182 =
+
+* Fixes framed desktop fullscreen so the assistant fills the fullscreen iframe.
+
+= 1.0.181 =
+
+* Prevents passive frame resize updates from undoing the mobile half-height expand control.
+
+= 1.0.180 =
+
+* Fixes the expand control when the assistant opens as a half-height mobile sheet.
+
+= 1.0.179 =
+
+* Adds open-by-default and mobile half-height sheet settings for the assistant window.
+
+= 1.0.178 =
+
+* Busts browser cache for the bundled default Bombyx assistant avatar.
+
+= 1.0.177 =
+
+* Updates the bundled default Bombyx assistant avatar.
+
+= 1.0.176 =
+
+* Makes assistant analytics fully non-blocking so event collection can never interrupt visitor answers.
+
+= 1.0.175 =
+
+* Stops optional analytics message and proactive opener IDs from being forwarded as zero, preventing public first-run event validation failures.
+
+= 1.0.174 =
+
+* Reads nested WordPress REST token diagnostics so failed message sends still map to the friendly retry path.
+
+= 1.0.173 =
+
+* Adds a guarded same-site token bootstrap path so public assistant chats can recover when cached page markup or cleared transients leave rendered page tokens stale.
+* Replaces public token failure wording with a friendly retry message and Retry button instead of exposing technical page-token errors to visitors.
+* Records token rejection diagnostics for missing, mismatched, expired, or over-used assistant page tokens.
+
+= 1.0.172 =
+* Lower feedback detail minimum copy/validation to eight characters.
 
 = 1.0.171 =
 

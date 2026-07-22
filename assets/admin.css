@@ -348,7 +348,7 @@
                 background: #ffffff;
             }
 
-            .bombyx-settings-preview__launcher-wrap span {
+            .bombyx-settings-preview__launcher-wrap > span {
                 color: #646970;
                 font-size: 12px;
                 font-weight: 600;

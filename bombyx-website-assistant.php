@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.171
+ * Version: 1.0.194
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,9 +18,9 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.171';
+    private const VERSION = '1.0.194';
 
-    private const SETTINGS_SCHEMA_VERSION = 9;
+    private const SETTINGS_SCHEMA_VERSION = 11;
 
     private const OPTION = 'bombyx_website_assistant_settings';
 
@@ -189,7 +189,7 @@ final class Bombyx_Website_Assistant
         $options = [
             'bombyx-face' => [
                 'key' => 'bombyx-face',
-                'label' => __('Bombyx Face', 'bombyx-website-assistant'),
+                'label' => __('Default Bombyx avatar', 'bombyx-website-assistant'),
                 'filename' => 'bombyx-face.png',
                 'extension' => 'png',
                 'alt' => __('Assistant avatar', 'bombyx-website-assistant'),
@@ -232,7 +232,7 @@ final class Bombyx_Website_Assistant
             return (string) ($option['url'] ?? '');
         }
 
-        return plugin_dir_url(__FILE__).'assets/avatars/'.$option['filename'];
+        return plugin_dir_url(__FILE__).'assets/avatars/'.$option['filename'].'?ver='.self::VERSION;
     }
 
     private function assistant_avatar_alt(string $key, ?array $settings = null): string
@@ -453,14 +453,6 @@ final class Bombyx_Website_Assistant
         );
 
         add_settings_field(
-            'proactive_opener',
-            __('Helpful opener', 'bombyx-website-assistant'),
-            [$this, 'render_proactive_opener_field'],
-            'bombyx-website-assistant',
-            'bombyx_website_assistant_main'
-        );
-
-        add_settings_field(
             'show_feedback',
             __('Answer feedback', 'bombyx-website-assistant'),
             [$this, 'render_show_feedback_field'],
@@ -501,21 +493,26 @@ final class Bombyx_Website_Assistant
             return $this->apply_widget_status_unavailable($settings, $key, true);
         }
 
+        $mobile_mode = $this->sanitize_mobile_mode_from_input($input, $settings);
+
         $sanitized = [
             'enabled' => '1',
             'global_bubble' => ! empty($input['global_bubble']) ? '1' : '0',
+            'open_by_default' => ! empty($input['open_by_default']) ? '1' : '0',
             'chat_window_size' => $this->sanitize_window_size((string) ($input['chat_window_size'] ?? 'comfortable')),
             'allow_expand' => ! empty($input['allow_expand']) ? '1' : '0',
-            'mobile_fullscreen' => array_key_exists('mobile_fullscreen', $input) ? (! empty($input['mobile_fullscreen']) ? '1' : '0') : (string) ($settings['mobile_fullscreen'] ?? '1'),
+            'mobile_fullscreen' => $mobile_mode === 'fullscreen' ? '1' : '0',
+            'mobile_mode' => $mobile_mode,
             'shared_device_mode' => ! empty($input['shared_device_mode']) ? '1' : '0',
             'show_feedback' => ! empty($input['show_feedback']) ? '1' : '0',
-            'proactive_enabled' => ! empty($input['proactive_enabled']) ? '1' : '0',
-            'proactive_delay_seconds' => (string) $this->sanitize_int_setting($input['proactive_delay_seconds'] ?? null, 12, 3, 300),
-            'proactive_cooldown_hours' => (string) $this->sanitize_int_setting($input['proactive_cooldown_hours'] ?? null, 24, 1, 168),
-            'proactive_max_prompts_per_session' => (string) $this->sanitize_int_setting($input['proactive_max_prompts_per_session'] ?? null, 1, 1, 3),
-            'proactive_use_page_history' => ! empty($input['proactive_use_page_history']) ? '1' : '0',
-            'proactive_excluded_paths' => $this->sanitize_proactive_paths((string) ($input['proactive_excluded_paths'] ?? '')),
-            'proactive_prompt_style' => $this->sanitize_prompt_style((string) ($input['proactive_prompt_style'] ?? 'consultative')),
+            // Retain legacy values for reversible upgrades, but Presence owns all new proactive behavior.
+            'proactive_enabled' => (string) ($settings['proactive_enabled'] ?? '0'),
+            'proactive_delay_seconds' => (string) ($settings['proactive_delay_seconds'] ?? '12'),
+            'proactive_cooldown_hours' => (string) ($settings['proactive_cooldown_hours'] ?? '24'),
+            'proactive_max_prompts_per_session' => (string) ($settings['proactive_max_prompts_per_session'] ?? '1'),
+            'proactive_use_page_history' => (string) ($settings['proactive_use_page_history'] ?? '1'),
+            'proactive_excluded_paths' => (string) ($settings['proactive_excluded_paths'] ?? ''),
+            'proactive_prompt_style' => (string) ($settings['proactive_prompt_style'] ?? 'consultative'),
             'widget_key' => $key,
             'accent_color' => $this->sanitize_hex_input((string) ($input['accent_color'] ?? ''), '#0e756b'),
             'accent_text_color' => $this->sanitize_hex_input((string) ($input['accent_text_color'] ?? ''), '#ffffff'),
@@ -544,6 +541,9 @@ final class Bombyx_Website_Assistant
             'organization_name' => sanitize_text_field((string) ($entitlement['organization_name'] ?? $settings['organization_name'])),
             'organization_url' => esc_url_raw((string) ($entitlement['organization_url'] ?? $settings['organization_url'])),
             'assistant_url' => esc_url_raw((string) ($entitlement['assistant_url'] ?? $settings['assistant_url'])),
+            'property_public' => is_array($entitlement) && array_key_exists('property_public', $entitlement)
+                ? (! empty($entitlement['property_public']) ? '1' : '0')
+                : (string) ($settings['property_public'] ?? '0'),
             'site_scan_enabled' => array_key_exists('site_scan_enabled', $input) ? (! empty($input['site_scan_enabled']) ? '1' : '0') : (string) $settings['site_scan_enabled'],
             'site_scan_secret' => array_key_exists('site_scan_secret', $input) ? sanitize_text_field((string) $input['site_scan_secret']) : (string) $settings['site_scan_secret'],
             'site_scan_connection_status' => sanitize_key((string) ($settings['site_scan_connection_status'] ?? '')),
@@ -603,9 +603,11 @@ final class Bombyx_Website_Assistant
         return [
             'enabled',
             'global_bubble',
+            'open_by_default',
             'chat_window_size',
             'allow_expand',
             'mobile_fullscreen',
+            'mobile_mode',
             'shared_device_mode',
             'show_feedback',
             'proactive_enabled',
@@ -791,8 +793,9 @@ final class Bombyx_Website_Assistant
                 <tbody>
                     <?php
                     $this->render_settings_row(__('Site-wide button', 'bombyx-website-assistant'), [$this, 'render_global_bubble_field']);
-                    $this->render_settings_row(__('Launcher button text', 'bombyx-website-assistant'), [$this, 'render_launcher_label_field']);
-                    $this->render_settings_row(__('Assistant avatar', 'bombyx-website-assistant'), [$this, 'render_assistant_avatar_field']);
+        $this->render_settings_row(__('Launcher button text', 'bombyx-website-assistant'), [$this, 'render_launcher_label_field']);
+        $this->render_settings_row(__('Open by default', 'bombyx-website-assistant'), [$this, 'render_open_by_default_field']);
+        $this->render_settings_row(__('Assistant avatar', 'bombyx-website-assistant'), [$this, 'render_assistant_avatar_field']);
         ?>
                 </tbody>
             </table>
@@ -805,8 +808,8 @@ final class Bombyx_Website_Assistant
                 <tbody>
                     <?php
                     $this->render_settings_row(__('Assistant Name', 'bombyx-website-assistant'), [$this, 'render_assistant_title_field']);
-                    $this->render_settings_row(__('Welcome message', 'bombyx-website-assistant'), [$this, 'render_welcome_message_field']);
-                    $this->render_settings_row(__('Question placeholder', 'bombyx-website-assistant'), [$this, 'render_question_placeholder_field']);
+        $this->render_settings_row(__('Welcome message', 'bombyx-website-assistant'), [$this, 'render_welcome_message_field']);
+        $this->render_settings_row(__('Question placeholder', 'bombyx-website-assistant'), [$this, 'render_question_placeholder_field']);
         ?>
                 </tbody>
             </table>
@@ -819,13 +822,13 @@ final class Bombyx_Website_Assistant
                 <tbody>
                     <?php
                     $this->render_settings_row(__('Accent color', 'bombyx-website-assistant'), [$this, 'render_accent_color_field']);
-                    $this->render_settings_row(__('Accent text color', 'bombyx-website-assistant'), [$this, 'render_accent_text_color_field']);
-                    $this->render_settings_row(__('Background color', 'bombyx-website-assistant'), [$this, 'render_background_color_field']);
-                    $this->render_settings_row(__('Text color', 'bombyx-website-assistant'), [$this, 'render_text_color_field']);
-                    $this->render_settings_row(__('Launcher text size', 'bombyx-website-assistant'), [$this, 'render_launcher_font_size_field']);
-                    $this->render_settings_row(__('Launcher vertical padding', 'bombyx-website-assistant'), [$this, 'render_launcher_padding_y_field']);
-                    $this->render_settings_row(__('Launcher horizontal padding', 'bombyx-website-assistant'), [$this, 'render_launcher_padding_x_field']);
-                    $this->render_settings_row(__('Corners', 'bombyx-website-assistant'), [$this, 'render_corner_style_field']);
+        $this->render_settings_row(__('Accent text color', 'bombyx-website-assistant'), [$this, 'render_accent_text_color_field']);
+        $this->render_settings_row(__('Background color', 'bombyx-website-assistant'), [$this, 'render_background_color_field']);
+        $this->render_settings_row(__('Text color', 'bombyx-website-assistant'), [$this, 'render_text_color_field']);
+        $this->render_settings_row(__('Launcher text size', 'bombyx-website-assistant'), [$this, 'render_launcher_font_size_field']);
+        $this->render_settings_row(__('Launcher vertical padding', 'bombyx-website-assistant'), [$this, 'render_launcher_padding_y_field']);
+        $this->render_settings_row(__('Launcher horizontal padding', 'bombyx-website-assistant'), [$this, 'render_launcher_padding_x_field']);
+        $this->render_settings_row(__('Corners', 'bombyx-website-assistant'), [$this, 'render_corner_style_field']);
         ?>
                 </tbody>
             </table>
@@ -845,7 +848,7 @@ final class Bombyx_Website_Assistant
             <summary>
                 <span class="bombyx-settings-section__summary-copy">
                     <span><?php echo esc_html__('Advanced settings', 'bombyx-website-assistant'); ?></span>
-                    <small><?php echo esc_html__('Fine-tune window behavior, shared devices, feedback, and helpful openers.', 'bombyx-website-assistant'); ?></small>
+                    <small><?php echo esc_html__('Fine-tune window behavior, shared devices, and feedback.', 'bombyx-website-assistant'); ?></small>
                 </span>
                 <span class="bombyx-settings-section__summary-indicator" aria-hidden="true"></span>
             </summary>
@@ -853,10 +856,10 @@ final class Bombyx_Website_Assistant
                 <tbody>
                     <?php
                     $this->render_settings_row(__('Chat window size', 'bombyx-website-assistant'), [$this, 'render_chat_window_size_field']);
-                    $this->render_settings_row(__('Expand control', 'bombyx-website-assistant'), [$this, 'render_allow_expand_field']);
-                    $this->render_settings_row(__('Shared device mode', 'bombyx-website-assistant'), [$this, 'render_shared_device_mode_field']);
-                    $this->render_settings_row(__('Answer feedback', 'bombyx-website-assistant'), [$this, 'render_show_feedback_field']);
-                    $this->render_settings_row(__('Helpful opener', 'bombyx-website-assistant'), [$this, 'render_proactive_opener_field']);
+        $this->render_settings_row(__('Expand control', 'bombyx-website-assistant'), [$this, 'render_allow_expand_field']);
+        $this->render_settings_row(__('Mobile chat height', 'bombyx-website-assistant'), [$this, 'render_mobile_mode_field']);
+        $this->render_settings_row(__('Shared device mode', 'bombyx-website-assistant'), [$this, 'render_shared_device_mode_field']);
+        $this->render_settings_row(__('Answer feedback', 'bombyx-website-assistant'), [$this, 'render_show_feedback_field']);
         ?>
                 </tbody>
             </table>
@@ -1542,7 +1545,19 @@ final class Bombyx_Website_Assistant
             <option value="comfortable" <?php selected($settings['chat_window_size'], 'comfortable'); ?>><?php echo esc_html__('Comfortable (recommended)', 'bombyx-website-assistant'); ?></option>
             <option value="expanded" <?php selected($settings['chat_window_size'], 'expanded'); ?>><?php echo esc_html__('Expanded', 'bombyx-website-assistant'); ?></option>
         </select>
-        <p class="description"><?php echo esc_html__('Controls the floating chat size on tablet and desktop. Phones still open fullscreen.', 'bombyx-website-assistant'); ?></p>
+        <p class="description"><?php echo esc_html__('Controls the floating chat size on tablet and desktop.', 'bombyx-website-assistant'); ?></p>
+        <?php
+    }
+
+    public function render_open_by_default_field(): void
+    {
+        $settings = $this->settings();
+        ?>
+        <label>
+            <input type="checkbox" name="<?php echo esc_attr(self::OPTION); ?>[open_by_default]" value="1" <?php checked($settings['open_by_default'], '1'); ?>>
+            <?php echo esc_html__('Open assistant automatically when the website loads.', 'bombyx-website-assistant'); ?>
+        </label>
+        <p class="description"><?php echo esc_html__('If a visitor minimizes it, Bombyx keeps it closed for that tab session.', 'bombyx-website-assistant'); ?></p>
         <?php
     }
 
@@ -1558,6 +1573,19 @@ final class Bombyx_Website_Assistant
         <?php
     }
 
+    public function render_mobile_mode_field(): void
+    {
+        $settings = $this->settings();
+        $mobile_mode = $this->settings_mobile_mode($settings);
+        ?>
+        <select name="<?php echo esc_attr(self::OPTION); ?>[mobile_mode]">
+            <option value="fullscreen" <?php selected($mobile_mode, 'fullscreen'); ?>><?php echo esc_html__('Full screen on mobile', 'bombyx-website-assistant'); ?></option>
+            <option value="half" <?php selected($mobile_mode, 'half'); ?>><?php echo esc_html__('Half-height sheet on mobile', 'bombyx-website-assistant'); ?></option>
+        </select>
+        <p class="description"><?php echo esc_html__('Full screen preserves the current phone behavior. Half-height opens as a bottom sheet.', 'bombyx-website-assistant'); ?></p>
+        <?php
+    }
+
     public function render_shared_device_mode_field(): void
     {
         $settings = $this->settings();
@@ -1567,55 +1595,6 @@ final class Bombyx_Website_Assistant
             <?php echo esc_html__('Clear the visible chat after 15 minutes of inactivity.', 'bombyx-website-assistant'); ?>
         </label>
         <p class="description"><?php echo esc_html__('Use this for kiosks, public computers, or shared front-desk devices. Saved transcripts, leads, and analytics remain available.', 'bombyx-website-assistant'); ?></p>
-        <?php
-    }
-
-    public function render_proactive_opener_field(): void
-    {
-        $settings = $this->settings();
-        ?>
-        <fieldset>
-            <label>
-                <input type="checkbox" name="<?php echo esc_attr(self::OPTION); ?>[proactive_enabled]" value="1" <?php checked($settings['proactive_enabled'], '1'); ?>>
-                <?php echo esc_html__('Open with one helpful question when a visitor shows clear interest.', 'bombyx-website-assistant'); ?>
-            </label>
-            <p class="description"><?php echo esc_html__('Bombyx can open after strong signals like scrolling, a second page view, or time spent on a key page. The fallback delay is used when no stronger signal appears.', 'bombyx-website-assistant'); ?></p>
-            <p>
-                <label>
-                    <?php echo esc_html__('Fallback delay', 'bombyx-website-assistant'); ?>
-                    <input type="number" min="3" max="300" name="<?php echo esc_attr(self::OPTION); ?>[proactive_delay_seconds]" value="<?php echo esc_attr($settings['proactive_delay_seconds']); ?>" class="small-text">
-                </label>
-                <label>
-                    <?php echo esc_html__('Cooldown hours', 'bombyx-website-assistant'); ?>
-                    <input type="number" min="1" max="168" name="<?php echo esc_attr(self::OPTION); ?>[proactive_cooldown_hours]" value="<?php echo esc_attr($settings['proactive_cooldown_hours']); ?>" class="small-text">
-                </label>
-                <label>
-                    <?php echo esc_html__('Max per session', 'bombyx-website-assistant'); ?>
-                    <input type="number" min="1" max="3" name="<?php echo esc_attr(self::OPTION); ?>[proactive_max_prompts_per_session]" value="<?php echo esc_attr($settings['proactive_max_prompts_per_session']); ?>" class="small-text">
-                </label>
-            </p>
-            <p>
-                <label>
-                    <input type="checkbox" name="<?php echo esc_attr(self::OPTION); ?>[proactive_use_page_history]" value="1" <?php checked($settings['proactive_use_page_history'], '1'); ?>>
-                    <?php echo esc_html__('Use recent same-site page history.', 'bombyx-website-assistant'); ?>
-                </label>
-            </p>
-            <p>
-                <label>
-                    <?php echo esc_html__('Prompt style', 'bombyx-website-assistant'); ?>
-                    <select name="<?php echo esc_attr(self::OPTION); ?>[proactive_prompt_style]">
-                        <option value="consultative" <?php selected($settings['proactive_prompt_style'], 'consultative'); ?>><?php echo esc_html__('Consultative', 'bombyx-website-assistant'); ?></option>
-                        <option value="concise" <?php selected($settings['proactive_prompt_style'], 'concise'); ?>><?php echo esc_html__('Concise', 'bombyx-website-assistant'); ?></option>
-                        <option value="warm" <?php selected($settings['proactive_prompt_style'], 'warm'); ?>><?php echo esc_html__('Warm', 'bombyx-website-assistant'); ?></option>
-                    </select>
-                </label>
-            </p>
-            <label>
-                <?php echo esc_html__('Excluded paths', 'bombyx-website-assistant'); ?>
-                <textarea class="large-text code" rows="6" maxlength="2000" name="<?php echo esc_attr(self::OPTION); ?>[proactive_excluded_paths]"><?php echo esc_textarea($settings['proactive_excluded_paths']); ?></textarea>
-            </label>
-            <p class="description"><?php echo esc_html__('One path per line. Bombyx will not show helpful openers on these private, account, or checkout-style paths.', 'bombyx-website-assistant'); ?></p>
-        </fieldset>
         <?php
     }
 
@@ -1920,7 +1899,7 @@ final class Bombyx_Website_Assistant
         register_rest_route(self::REST_NAMESPACE, '/tokens', [
             'methods' => 'POST',
             'callback' => [$this, 'rest_tokens'],
-            'permission_callback' => [$this, 'rest_tokens_permission'],
+            'permission_callback' => '__return_true',
         ]);
 
         register_rest_route(self::REST_NAMESPACE, '/message', [
@@ -1960,6 +1939,16 @@ final class Bombyx_Website_Assistant
         register_rest_route(self::REST_NAMESPACE, '/proactive-opening/dismissed', [
             'methods' => 'POST',
             'callback' => [$this, 'rest_proactive_opening_dismissed'],
+            'permission_callback' => '__return_true',
+        ]);
+        register_rest_route(self::REST_NAMESPACE, '/presence/bootstrap', [
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => [$this, 'rest_presence_bootstrap'],
+            'permission_callback' => '__return_true',
+        ]);
+        register_rest_route(self::REST_NAMESPACE, '/presence/events', [
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => [$this, 'rest_presence_events'],
             'permission_callback' => '__return_true',
         ]);
 
@@ -2013,34 +2002,51 @@ final class Bombyx_Website_Assistant
     public function rest_tokens(WP_REST_Request $request): WP_REST_Response
     {
         $key = $this->extract_widget_key((string) $request->get_param('widget_key'));
+        $page_url = $this->sanitize_context_url((string) $request->get_param('page_url'));
+        $bootstrap = $this->truthy_request_value($request->get_param('bootstrap'));
 
         if ($key === '') {
-            return new WP_REST_Response(['message' => __('A valid widget key is required.', 'bombyx-website-assistant')], 400);
+            return $this->token_response(['message' => __('A valid widget key is required.', 'bombyx-website-assistant')], 400);
+        }
+
+        if ($bootstrap) {
+            $bootstrap_error = $this->verify_token_bootstrap_request($request, $key, $page_url);
+            if (is_wp_error($bootstrap_error)) {
+                return $this->token_response([
+                    'message' => $bootstrap_error->get_error_message(),
+                    'code' => $bootstrap_error->get_error_code(),
+                    'token_diagnostic' => $bootstrap_error->get_error_data()['token_diagnostic'] ?? null,
+                ], (int) ($bootstrap_error->get_error_data()['status'] ?? 403));
+            }
+
+            return $this->token_response([
+                'tokens' => $this->create_rendered_widget_tokens($key, $page_url),
+                'bootstrap' => true,
+            ], 200);
+        }
+
+        if ($this->rate_limited('tokens:'.$key, 120, MINUTE_IN_SECONDS)) {
+            return $this->token_response(['message' => __('Please wait a moment before refreshing assistant tokens again.', 'bombyx-website-assistant')], 429);
         }
 
         $verified = $this->verify_rendered_widget_token($request, 'tokens', true, true);
         if (is_wp_error($verified)) {
-            return new WP_REST_Response([
+            return $this->token_response([
                 'message' => $verified->get_error_message(),
                 'code' => $verified->get_error_code(),
                 'reload_required' => true,
+                'bootstrap_available' => true,
+                'token_diagnostic' => $verified->get_error_data()['token_diagnostic'] ?? null,
             ], (int) ($verified->get_error_data()['status'] ?? 403));
         }
 
-        if ($this->rate_limited('tokens:'.$key, 120, MINUTE_IN_SECONDS)) {
-            return new WP_REST_Response(['message' => __('Please wait a moment before refreshing assistant tokens again.', 'bombyx-website-assistant')], 429);
+        if ($page_url === '') {
+            $page_url = $this->current_page_url();
         }
 
-        $page_url = $this->sanitize_context_url((string) $request->get_param('page_url')) ?: $this->current_page_url();
-
-        return new WP_REST_Response([
+        return $this->token_response([
             'tokens' => $this->create_rendered_widget_tokens($key, $page_url),
         ], 200);
-    }
-
-    public function rest_tokens_permission(WP_REST_Request $request)
-    {
-        return $this->verify_rendered_widget_token($request, 'tokens', true, false);
     }
 
     public function rest_message(WP_REST_Request $request)
@@ -2089,9 +2095,15 @@ final class Bombyx_Website_Assistant
             'page_url' => $this->sanitize_context_url((string) $request->get_param('page_url')),
             'proactive_prompt_event_id' => absint($request->get_param('proactive_prompt_event_id')),
             'proactive_prompt_event_token' => sanitize_text_field((string) $request->get_param('proactive_prompt_event_token')),
+            'presence_moment_id' => absint($request->get_param('presence_moment_id')),
+            'presence_event_token' => sanitize_text_field((string) $request->get_param('presence_event_token')),
+            'presence_session_id' => sanitize_text_field((string) $request->get_param('presence_session_id')),
+            'presence_shown_event_tokens' => array_slice(array_values(array_filter(array_map('sanitize_text_field', (array) $request->get_param('presence_shown_event_tokens')))), -8),
+            'presence_selected_event_token' => sanitize_text_field((string) $request->get_param('presence_selected_event_token')),
             'page_context' => $this->sanitize_page_context($request->get_param('page_context')),
             'attachment_intent_count' => $attachment_intent_count,
             'attachment_intent_bytes' => $attachment_intent_bytes,
+            'share_with_organization' => $this->truthy_request_value($request->get_param('share_with_organization')),
         ];
 
         if ($payload['question'] === '' && $attachments !== []) {
@@ -2217,7 +2229,7 @@ final class Bombyx_Website_Assistant
             return $verified;
         }
         if ($this->rate_limited('proactive:'.$key, 60, MINUTE_IN_SECONDS)) {
-            return new WP_Error('bombyx_rate_limited', __('Please wait a moment before checking for a helpful opener again.', 'bombyx-website-assistant'), ['status' => 429]);
+            return new WP_Error('bombyx_rate_limited', __('Please wait a moment before checking Assistant Presence again.', 'bombyx-website-assistant'), ['status' => 429]);
         }
 
         return $this->proxy_json($key, 'proactive-opening', [
@@ -2245,6 +2257,62 @@ final class Bombyx_Website_Assistant
     public function rest_proactive_opening_dismissed(WP_REST_Request $request)
     {
         return $this->rest_proactive_lifecycle($request, 'dismissed');
+    }
+
+    public function rest_presence_bootstrap(WP_REST_Request $request)
+    {
+        $key = $this->extract_widget_key((string) $request->get_param('widget_key'));
+        if ($key === '') {
+            return new WP_Error('bombyx_invalid_request', __('A valid widget key is required.', 'bombyx-website-assistant'), ['status' => 400]);
+        }
+        $verified = $this->verify_rendered_widget_token($request, 'assistant-presence/bootstrap');
+        if (is_wp_error($verified)) {
+            return $verified;
+        }
+        if ($this->rate_limited('assistant-presence:bootstrap:'.$key, 60, MINUTE_IN_SECONDS)) {
+            return new WP_Error('bombyx_rate_limited', __('Please wait a moment before checking for an assistant suggestion again.', 'bombyx-website-assistant'), ['status' => 429]);
+        }
+
+        return $this->proxy_json($key, 'presence/bootstrap', [
+            'visitor_id' => sanitize_text_field((string) $request->get_param('visitor_id')),
+            'conversation_token' => sanitize_text_field((string) $request->get_param('conversation_token')),
+            'site_url' => home_url('/'),
+            'page_url' => $this->sanitize_context_url((string) $request->get_param('page_url')),
+            'page_title' => $this->redact_title((string) $request->get_param('page_title')),
+            'page_history' => $this->sanitize_page_trail($request->get_param('page_history')),
+            'session_id' => sanitize_text_field((string) $request->get_param('session_id')),
+            'sequence_index' => min(100, absint($request->get_param('sequence_index'))),
+            'shown_event_tokens' => array_slice(array_values(array_filter(array_map('sanitize_text_field', (array) $request->get_param('shown_event_tokens')))), -8),
+            'selected_event_token' => sanitize_text_field((string) $request->get_param('selected_event_token')),
+            'mobile' => rest_sanitize_boolean($request->get_param('mobile')),
+        ]);
+    }
+
+    public function rest_presence_events(WP_REST_Request $request)
+    {
+        $key = $this->extract_widget_key((string) $request->get_param('widget_key'));
+        if ($key === '') {
+            return new WP_Error('bombyx_invalid_request', __('A valid widget key is required.', 'bombyx-website-assistant'), ['status' => 400]);
+        }
+        $verified = $this->verify_rendered_widget_token($request, 'assistant-presence/events');
+        if (is_wp_error($verified)) {
+            return $verified;
+        }
+        if ($this->rate_limited('assistant-presence:events:'.$key, 180, MINUTE_IN_SECONDS)) {
+            return new WP_Error('bombyx_rate_limited', __('Please wait a moment before updating assistant suggestion activity.', 'bombyx-website-assistant'), ['status' => 429]);
+        }
+
+        return $this->proxy_json($key, 'presence/events', [
+            'visitor_id' => sanitize_text_field((string) $request->get_param('visitor_id')),
+            'site_url' => home_url('/'),
+            'page_url' => $this->sanitize_context_url((string) $request->get_param('page_url')),
+            'event' => sanitize_key((string) $request->get_param('event')),
+            'event_token' => sanitize_text_field((string) $request->get_param('event_token')),
+            'moment_id' => absint($request->get_param('moment_id')),
+            'session_id' => sanitize_text_field((string) $request->get_param('session_id')),
+            'sequence_index' => min(100, absint($request->get_param('sequence_index'))),
+            'reason' => sanitize_key((string) $request->get_param('reason')),
+        ]);
     }
 
     private function rest_proactive_lifecycle(WP_REST_Request $request, string $action)
@@ -2326,29 +2394,31 @@ final class Bombyx_Website_Assistant
                 'visitor_id' => sanitize_text_field((string) $request->get_param('visitor_id')),
                 'session_id' => sanitize_text_field((string) $request->get_param('session_id')),
                 'conversation_token' => sanitize_text_field((string) $request->get_param('conversation_token')),
-                'message_id' => absint($request->get_param('message_id')),
-                'proactive_prompt_event_id' => absint($request->get_param('proactive_prompt_event_id')),
                 'page_context' => $this->sanitize_page_context($request->get_param('page_context')),
                 'metadata' => $this->sanitize_analytics_metadata($request->get_param('metadata')),
                 'occurred_at' => sanitize_text_field((string) $request->get_param('occurred_at')),
             ]];
+            $this->add_positive_event_id($events[0], 'message_id', $request->get_param('message_id'));
+            $this->add_positive_event_id($events[0], 'proactive_prompt_event_id', $request->get_param('proactive_prompt_event_id'));
         } else {
             $events = array_slice(array_map(function ($event) {
                 $event = is_array($event) ? $event : [];
 
-                return [
+                $payload = [
                     'event_id' => sanitize_text_field((string) ($event['event_id'] ?? '')),
                     'event_name' => sanitize_key((string) ($event['event_name'] ?? '')),
                     'event_source' => sanitize_key((string) ($event['event_source'] ?? '')),
                     'visitor_id' => sanitize_text_field((string) ($event['visitor_id'] ?? '')),
                     'session_id' => sanitize_text_field((string) ($event['session_id'] ?? '')),
                     'conversation_token' => sanitize_text_field((string) ($event['conversation_token'] ?? '')),
-                    'message_id' => absint($event['message_id'] ?? 0),
-                    'proactive_prompt_event_id' => absint($event['proactive_prompt_event_id'] ?? 0),
                     'page_context' => $this->sanitize_page_context($event['page_context'] ?? []),
                     'metadata' => $this->sanitize_analytics_metadata($event['metadata'] ?? []),
                     'occurred_at' => sanitize_text_field((string) ($event['occurred_at'] ?? '')),
                 ];
+                $this->add_positive_event_id($payload, 'message_id', $event['message_id'] ?? null);
+                $this->add_positive_event_id($payload, 'proactive_prompt_event_id', $event['proactive_prompt_event_id'] ?? null);
+
+                return $payload;
             }, $events), 0, 20);
         }
 
@@ -2496,7 +2566,7 @@ final class Bombyx_Website_Assistant
             return;
         }
 
-        $privacy_content = '<p>'.esc_html__('If enabled, the Bombyx Website Assistant sends visitor chat questions, sanitized page URL, site URL, same-site page context, and a pseudonymous visitor/session identifier to Bombyx Labs so the configured assistant can answer. The plugin renders short-lived per-action page tokens in assistant markup so public REST proxy requests can be checked locally before the plugin signs and forwards them; these tokens are not the site scan/proxy secret. Page URLs are stripped of query strings and fragments, non-standard ports and private paths such as login, account, checkout, order, admin, password reset, user, token-like, email, phone-like, UUID, and long numeric paths are dropped, and external referrers are reduced to origin only. Page titles are redacted before sending for emails, phone numbers, UUIDs, long tokens, and sensitive words. The plugin also sends privacy-safe first-party assistant analytics events for impressions, opens, closes, active visible time, source-link clicks, feedback, lead-card lifecycle, dictation lifecycle, attachment use, blocked installs, and helpful opener lifecycle; these events do not include visitor message text, lead form values, private page content, passwords, tokens, payment data, or customer email/phone values. If helpful openers are enabled, the plugin may send sanitized page URL, redacted page title, sanitized referrer, active visible time on page, scroll depth, recent same-site page trail, opener event lifecycle, and engagement fields to Bombyx Labs to decide whether to show a helpful opener and record shown/dismissed/responded analytics. It does not send form values or private page content for helpful openers. If an administrator starts a page scan, readable public WordPress page content and related URLs/titles are made available to Bombyx Labs as assistant training material. The assistant service is provided by Bombyx Labs at https://bombyxlabs.com. Review Bombyx Labs Terms of Use and Privacy Policy before enabling the assistant.', 'bombyx-website-assistant').'</p>';
+        $privacy_content = '<p>'.esc_html__('If enabled, the Bombyx Website Assistant sends visitor chat questions, sanitized page URL, site URL, same-site page context, and a pseudonymous visitor/session identifier to Bombyx Labs so the configured assistant can answer. The plugin renders short-lived per-action page tokens in assistant markup so public REST proxy requests can be checked locally before the plugin signs and forwards them; these tokens are not the site scan/proxy secret. Page URLs are stripped of query strings and fragments, non-standard ports and private paths such as login, account, checkout, order, admin, password reset, user, token-like, email, phone-like, UUID, and long numeric paths are dropped, and external referrers are reduced to origin only. Page titles are redacted before sending for emails, phone numbers, UUIDs, long tokens, and sensitive words. The plugin also sends privacy-safe first-party assistant analytics events for impressions, opens, closes, active visible time, source-link clicks, feedback, lead-card lifecycle, dictation lifecycle, attachment use, blocked installs, and Assistant Presence lifecycle; these events do not include visitor message text, lead form values, private page content, passwords, tokens, payment data, or customer email/phone values. Assistant Presence may send a sanitized page URL, redacted page title, sanitized referrer, and a bounded same-site page trail to select a previously compiled Assistant Moment. Selection and display make no live AI request, store no unsolicited Moment in chat history, and stop for the browser session when the visitor begins interacting. If an administrator starts a page scan, readable public WordPress page content and related URLs/titles are made available to Bombyx Labs as assistant training material. The assistant service is provided by Bombyx Labs at https://bombyxlabs.com. Review Bombyx Labs Terms of Use and Privacy Policy before enabling the assistant.', 'bombyx-website-assistant').'</p>';
 
         wp_add_privacy_policy_content(
             __('Bombyx Website Assistant', 'bombyx-website-assistant'),
@@ -2581,7 +2651,7 @@ final class Bombyx_Website_Assistant
         $render_tokens = $this->create_rendered_widget_tokens($key, $render_page_url);
 
         return sprintf(
-            '<div class="bombyx-assistant bombyx-assistant--%1$s bombyx-assistant--initializing" data-widget-key="%2$s" data-rest-status="%3$s" data-rest-message="%4$s" data-rest-feedback="%5$s" data-accent-color="%6$s" data-accent-text-color="%7$s" data-background-color="%8$s" data-text-color="%9$s" data-corner-style="%10$s" data-show-feedback="%11$s" data-page-url="%12$s" data-display-mode="%1$s" data-launcher-label="%13$s" data-assistant-title="%14$s" data-welcome-message="%15$s" data-question-placeholder="%16$s" data-launcher-font-size="%17$s" data-launcher-padding-y="%18$s" data-launcher-padding-x="%19$s" data-inline-max-width="%20$s" data-inline-align="%21$s" data-inline-padding="%22$s" data-inline-min-height="%23$s" data-rest-proactive="%24$s" data-proactive-enabled="%25$s" data-proactive-delay-seconds="%26$s" data-proactive-cooldown-hours="%27$s" data-proactive-max-prompts-per-session="%28$s" data-proactive-use-page-history="%29$s" data-proactive-excluded-paths="%30$s" data-proactive-prompt-style="%31$s" data-rest-proactive-shown="%32$s" data-rest-proactive-dismissed="%33$s" data-window-size="%34$s" data-window-mode="%34$s" data-allow-expand="%35$s" data-mobile-mode="%36$s" data-widget-tokens="%38$s" data-rest-tokens="%39$s" data-rest-lead="%40$s" data-rest-lead-dismiss="%41$s" data-rest-dictation="%42$s" data-shared-device-mode="%43$s" data-rest-events="%44$s" data-assistant-avatar="%45$s" data-assistant-avatar-url="%46$s" data-assistant-avatar-alt="%47$s"><noscript>%37$s</noscript></div>',
+            '<div class="bombyx-assistant bombyx-assistant--%1$s bombyx-assistant--initializing" data-widget-key="%2$s" data-rest-status="%3$s" data-rest-message="%4$s" data-rest-feedback="%5$s" data-accent-color="%6$s" data-accent-text-color="%7$s" data-background-color="%8$s" data-text-color="%9$s" data-corner-style="%10$s" data-show-feedback="%11$s" data-page-url="%12$s" data-display-mode="%1$s" data-launcher-label="%13$s" data-assistant-title="%14$s" data-welcome-message="%15$s" data-question-placeholder="%16$s" data-launcher-font-size="%17$s" data-launcher-padding-y="%18$s" data-launcher-padding-x="%19$s" data-inline-max-width="%20$s" data-inline-align="%21$s" data-inline-padding="%22$s" data-inline-min-height="%23$s" data-rest-proactive="%24$s" data-proactive-enabled="%25$s" data-proactive-delay-seconds="%26$s" data-proactive-cooldown-hours="%27$s" data-proactive-max-prompts-per-session="%28$s" data-proactive-use-page-history="%29$s" data-proactive-excluded-paths="%30$s" data-proactive-prompt-style="%31$s" data-rest-proactive-shown="%32$s" data-rest-proactive-dismissed="%33$s" data-window-size="%34$s" data-window-mode="%34$s" data-allow-expand="%35$s" data-mobile-mode="%36$s" data-open-by-default="%48$s" data-property-public="%49$s" data-widget-tokens="%38$s" data-rest-tokens="%39$s" data-rest-lead="%40$s" data-rest-lead-dismiss="%41$s" data-rest-dictation="%42$s" data-shared-device-mode="%43$s" data-rest-events="%44$s" data-assistant-avatar="%45$s" data-assistant-avatar-url="%46$s" data-assistant-avatar-alt="%47$s" data-rest-presence-bootstrap="%50$s" data-rest-presence-events="%51$s" data-presence-first-delay-ms="%52$s"><noscript>%37$s</noscript></div>',
             esc_attr($display),
             esc_attr($key),
             esc_url(rest_url(self::REST_NAMESPACE.'/status')),
@@ -2617,7 +2687,7 @@ final class Bombyx_Website_Assistant
             esc_url(rest_url(self::REST_NAMESPACE.'/proactive-opening/dismissed')),
             esc_attr($settings['chat_window_size']),
             esc_attr($settings['allow_expand'] === '1' ? '1' : '0'),
-            esc_attr($settings['mobile_fullscreen'] === '1' ? 'fullscreen' : 'default'),
+            esc_attr($this->settings_mobile_mode($settings)),
             esc_html__('Enable JavaScript to use the Bombyx website assistant.', 'bombyx-website-assistant'),
             esc_attr(wp_json_encode($render_tokens)),
             esc_url(rest_url(self::REST_NAMESPACE.'/tokens')),
@@ -2625,10 +2695,15 @@ final class Bombyx_Website_Assistant
             esc_url(rest_url(self::REST_NAMESPACE.'/lead/dismiss')),
             esc_url(rest_url(self::REST_NAMESPACE.'/dictation')),
             esc_attr($settings['shared_device_mode'] === '1' ? '1' : '0'),
-            esc_url(rest_url(self::REST_NAMESPACE.'/events')),
+            esc_url(self::API_BASE.rawurlencode($key).'/events'),
             esc_attr($this->sanitize_assistant_avatar((string) $settings['assistant_avatar'], $settings)),
             esc_url($this->assistant_avatar_url((string) $settings['assistant_avatar'], $settings)),
-            esc_attr($this->assistant_avatar_alt((string) $settings['assistant_avatar'], $settings))
+            esc_attr($this->assistant_avatar_alt((string) $settings['assistant_avatar'], $settings)),
+            esc_attr($settings['open_by_default'] === '1' ? '1' : '0'),
+            esc_attr(($settings['property_public'] ?? '0') === '1' ? '1' : '0'),
+            esc_url(rest_url(self::REST_NAMESPACE.'/presence/bootstrap')),
+            esc_url(rest_url(self::REST_NAMESPACE.'/presence/events')),
+            '300000'
         );
     }
 
@@ -2641,10 +2716,13 @@ final class Bombyx_Website_Assistant
             $this->frontend_asset_version('assets/frontend.css')
         );
 
+        wp_enqueue_style('bombyx-website-assistant-presence', plugins_url('assets/presence.css', __FILE__), ['bombyx-website-assistant'], $this->frontend_asset_version('assets/presence.css'));
+        wp_enqueue_script('bombyx-website-assistant-presence', plugins_url('assets/presence.js', __FILE__), [], $this->frontend_asset_version('assets/presence.js'), true);
+
         wp_enqueue_script(
             'bombyx-website-assistant',
             plugins_url('assets/frontend.js', __FILE__),
-            [],
+            ['bombyx-website-assistant-presence'],
             $this->frontend_asset_version('assets/frontend.js'),
             true
         );
@@ -2788,6 +2866,9 @@ final class Bombyx_Website_Assistant
         $fields['page_context'] = is_array($fields['page_context'] ?? null)
             ? wp_json_encode($fields['page_context'])
             : (string) ($fields['page_context'] ?? '');
+        $fields['presence_shown_event_tokens'] = is_array($fields['presence_shown_event_tokens'] ?? null)
+            ? wp_json_encode($fields['presence_shown_event_tokens'])
+            : (string) ($fields['presence_shown_event_tokens'] ?? '');
 
         $bodySignature = $this->message_signature_body(
             (string) ($fields['site_url'] ?? ''),
@@ -3164,6 +3245,14 @@ final class Bombyx_Website_Assistant
             break;
         }
 
+        if (($status ?: 200) < 400 && is_array($body) && array_key_exists('property_public', $body)) {
+            $settings = $this->settings();
+            if ($this->extract_widget_key((string) ($settings['widget_key'] ?? '')) === $key) {
+                $settings['property_public'] = ! empty($body['property_public']) ? '1' : '0';
+                update_option(self::OPTION, $settings);
+            }
+        }
+
         return new WP_REST_Response($body, $status ?: 200);
     }
 
@@ -3208,6 +3297,8 @@ final class Bombyx_Website_Assistant
             'proactive-opening' => 30,
             'proactive-opening/shown' => 60,
             'proactive-opening/dismissed' => 60,
+            'assistant-presence/bootstrap' => 80,
+            'assistant-presence/events' => 240,
             'lead' => 40,
             'dictation' => 80,
             'feedback' => 80,
@@ -3226,21 +3317,39 @@ final class Bombyx_Website_Assistant
             return $this->rendered_widget_token_error(
                 'bombyx_widget_token_required',
                 __('This assistant request needs a current page token.', 'bombyx-website-assistant'),
-                $action.':'.($key ?: 'missing')
+                $action.':'.($key ?: 'missing').':missing_token',
+                'missing_token'
             );
         }
 
         $transient_key = 'bombyx_widget_token_'.hash('sha256', $token);
         $stored = get_transient($transient_key);
-        if (! is_array($stored)
-            || ! hash_equals((string) ($stored['widget_key'] ?? ''), $key)
-            || ! hash_equals((string) ($stored['site_url'] ?? ''), home_url('/'))
-            || ! hash_equals((string) ($stored['action'] ?? ''), $action)
-            || ! hash_equals((string) ($stored['page_hash'] ?? ''), $this->request_page_hash($request))) {
+        if (! is_array($stored)) {
             return $this->rendered_widget_token_error(
                 'bombyx_widget_token_invalid',
                 __('This assistant page token is invalid or expired.', 'bombyx-website-assistant'),
-                $action.':'.$key
+                $action.':'.$key.':missing_transient',
+                'missing_transient'
+            );
+        }
+
+        $diagnostic = null;
+        if (! hash_equals((string) ($stored['widget_key'] ?? ''), $key)) {
+            $diagnostic = 'widget_key_mismatch';
+        } elseif (! hash_equals((string) ($stored['site_url'] ?? ''), home_url('/'))) {
+            $diagnostic = 'site_url_mismatch';
+        } elseif (! hash_equals((string) ($stored['action'] ?? ''), $action)) {
+            $diagnostic = 'action_mismatch';
+        } elseif (! hash_equals((string) ($stored['page_hash'] ?? ''), $this->request_page_hash($request))) {
+            $diagnostic = 'page_hash_mismatch';
+        }
+
+        if ($diagnostic !== null) {
+            return $this->rendered_widget_token_error(
+                'bombyx_widget_token_invalid',
+                __('This assistant page token is invalid or expired.', 'bombyx-website-assistant'),
+                $action.':'.$key.':'.$diagnostic,
+                $diagnostic
             );
         }
 
@@ -3249,7 +3358,7 @@ final class Bombyx_Website_Assistant
         if ($max_uses < 1 || $uses >= $max_uses) {
             delete_transient($transient_key);
 
-            return new WP_Error('bombyx_widget_token_used', __('This assistant page token has expired.', 'bombyx-website-assistant'), ['status' => 403]);
+            return new WP_Error('bombyx_widget_token_used', __('This assistant page token has expired.', 'bombyx-website-assistant'), ['status' => 403, 'token_diagnostic' => 'use_limit_exceeded']);
         }
 
         if ($consume) {
@@ -3264,13 +3373,61 @@ final class Bombyx_Website_Assistant
         return true;
     }
 
-    private function rendered_widget_token_error(string $code, string $message, string $invalidScope): WP_Error
+    private function rendered_widget_token_error(string $code, string $message, string $invalidScope, string $diagnostic): WP_Error
     {
         if ($this->rate_limited('invalid-token:'.$invalidScope, 30, MINUTE_IN_SECONDS)) {
-            return new WP_Error('bombyx_invalid_token_rate_limited', __('Too many invalid assistant page token attempts. Please wait a moment and reload the page.', 'bombyx-website-assistant'), ['status' => 429]);
+            return new WP_Error('bombyx_invalid_token_rate_limited', __('Too many invalid assistant page token attempts. Please wait a moment and try again.', 'bombyx-website-assistant'), ['status' => 429, 'token_diagnostic' => $diagnostic]);
         }
 
-        return new WP_Error($code, $message, ['status' => 403]);
+        return new WP_Error($code, $message, ['status' => 403, 'token_diagnostic' => $diagnostic]);
+    }
+
+    private function truthy_request_value($value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        $value = strtolower(trim((string) $value));
+
+        return in_array($value, ['1', 'true', 'yes', 'on'], true);
+    }
+
+    private function verify_token_bootstrap_request(WP_REST_Request $request, string $key, string $page_url)
+    {
+        $settings = $this->settings();
+
+        if (! $this->has_verified_key($settings) || ! hash_equals((string) $settings['widget_key'], $key)) {
+            return new WP_Error('bombyx_widget_token_bootstrap_key', __('A verified Bombyx widget key is required.', 'bombyx-website-assistant'), ['status' => 403, 'token_diagnostic' => 'widget_key_mismatch']);
+        }
+
+        if ($page_url === '' || ! $this->is_same_site_context_url($page_url)) {
+            return new WP_Error('bombyx_widget_token_bootstrap_page', __('A same-site assistant page URL is required.', 'bombyx-website-assistant'), ['status' => 403, 'token_diagnostic' => 'page_hash_mismatch']);
+        }
+
+        $scope = 'tokens-bootstrap:'.$key.':'.md5(strtolower($page_url)).':'.(string) $request->get_header('user-agent');
+        if ($this->rate_limited($scope, 30, MINUTE_IN_SECONDS)) {
+            return new WP_Error('bombyx_widget_token_bootstrap_rate_limited', __('Please wait a moment before refreshing assistant tokens again.', 'bombyx-website-assistant'), ['status' => 429, 'token_diagnostic' => 'bootstrap_rate_limited']);
+        }
+
+        return true;
+    }
+
+    private function is_same_site_context_url(string $page_url): bool
+    {
+        $page_host = strtolower((string) wp_parse_url($page_url, PHP_URL_HOST));
+        $home_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+
+        return $page_host !== '' && $home_host !== '' && hash_equals($home_host, $page_host);
+    }
+
+    private function token_response(array $payload, int $status): WP_REST_Response
+    {
+        $response = new WP_REST_Response($payload, $status);
+        $response->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        $response->header('Pragma', 'no-cache');
+
+        return $response;
     }
 
     private function request_page_hash(WP_REST_Request $request): string
@@ -3700,6 +3857,41 @@ final class Bombyx_Website_Assistant
             : 'comfortable';
     }
 
+    private function sanitize_mobile_mode(string $value): string
+    {
+        $value = sanitize_key($value);
+
+        return in_array($value, ['fullscreen', 'half', 'default'], true)
+            ? $value
+            : 'fullscreen';
+    }
+
+    private function settings_mobile_mode(array $settings): string
+    {
+        if (array_key_exists('mobile_mode', $settings)) {
+            return $this->sanitize_mobile_mode((string) $settings['mobile_mode']);
+        }
+
+        return ! empty($settings['mobile_fullscreen']) ? 'fullscreen' : 'default';
+    }
+
+    private function sanitize_mobile_mode_from_input(array $input, array $settings): string
+    {
+        if (array_key_exists('mobile_mode', $input)) {
+            return $this->sanitize_mobile_mode((string) $input['mobile_mode']);
+        }
+
+        if (array_key_exists('mobile_mode', $settings)) {
+            return $this->settings_mobile_mode($settings);
+        }
+
+        if (array_key_exists('mobile_fullscreen', $input)) {
+            return ! empty($input['mobile_fullscreen']) ? 'fullscreen' : 'default';
+        }
+
+        return $this->settings_mobile_mode($settings);
+    }
+
     private function sanitize_display(string $display): string
     {
         return sanitize_key($display) === 'inline' ? 'inline' : 'bubble';
@@ -3860,6 +4052,7 @@ final class Bombyx_Website_Assistant
             'open_reason',
             'close_reason',
             'window_mode',
+            'mobile_mode',
             'active_ms',
             'max_scroll_depth',
             'trigger_kind',
@@ -3897,6 +4090,14 @@ final class Bombyx_Website_Assistant
         }
 
         return array_filter($clean, fn ($value) => $value !== '' && $value !== null);
+    }
+
+    private function add_positive_event_id(array &$event, string $field, $value): void
+    {
+        $id = absint($value);
+        if ($id > 0) {
+            $event[$field] = $id;
+        }
     }
 
     private function sanitize_context_url(string $url): string
@@ -4065,6 +4266,7 @@ final class Bombyx_Website_Assistant
             'organization_name' => sanitize_text_field((string) ($body['organization']['name'] ?? '')),
             'organization_url' => esc_url_raw((string) ($body['organization']['url'] ?? '')),
             'assistant_url' => esc_url_raw((string) ($body['assistant_url'] ?? '')),
+            'property_public' => ! empty($body['property_public']),
             'site_scan_secret' => sanitize_text_field((string) ($body['wordpress_proxy']['site_scan_secret'] ?? '')),
             'wordpress_bootstrap_code' => sanitize_key((string) ($body['wordpress_bootstrap']['code'] ?? '')),
             'wordpress_bootstrap_message' => sanitize_text_field((string) ($body['wordpress_bootstrap']['message'] ?? '')),
@@ -4084,6 +4286,7 @@ final class Bombyx_Website_Assistant
         $settings['organization_name'] = sanitize_text_field((string) ($status['organization_name'] ?? ''));
         $settings['organization_url'] = esc_url_raw((string) ($status['organization_url'] ?? ''));
         $settings['assistant_url'] = esc_url_raw((string) ($status['assistant_url'] ?? ''));
+        $settings['property_public'] = ! empty($status['property_public']) ? '1' : '0';
 
         if (! empty($status['site_scan_secret'])) {
             $settings['site_scan_secret'] = sanitize_text_field((string) $status['site_scan_secret']);
@@ -4447,6 +4650,28 @@ final class Bombyx_Website_Assistant
             }
         }
 
+        if ($current_version < 10) {
+            $settings['open_by_default'] = ! empty($settings['open_by_default']) ? '1' : '0';
+            $settings['mobile_mode'] = array_key_exists('mobile_mode', $settings)
+                ? $this->sanitize_mobile_mode((string) $settings['mobile_mode'])
+                : (! empty($settings['mobile_fullscreen']) ? 'fullscreen' : 'default');
+            $settings['mobile_fullscreen'] = $settings['mobile_mode'] === 'fullscreen' ? '1' : '0';
+            $settings['settings_schema_version'] = (string) self::SETTINGS_SCHEMA_VERSION;
+
+            if ($settings !== (array) get_option(self::OPTION, [])) {
+                update_option(self::OPTION, $settings);
+            }
+        }
+
+        if ($current_version < 11) {
+            $settings['property_public'] = ! empty($settings['property_public']) ? '1' : '0';
+            $settings['settings_schema_version'] = (string) self::SETTINGS_SCHEMA_VERSION;
+
+            if ($settings !== (array) get_option(self::OPTION, [])) {
+                update_option(self::OPTION, $settings);
+            }
+        }
+
         return $settings;
     }
 
@@ -4455,9 +4680,11 @@ final class Bombyx_Website_Assistant
         return [
             'enabled' => '1',
             'global_bubble' => '0',
+            'open_by_default' => '0',
             'chat_window_size' => 'comfortable',
             'allow_expand' => '1',
             'mobile_fullscreen' => '1',
+            'mobile_mode' => 'fullscreen',
             'shared_device_mode' => '0',
             'show_feedback' => '1',
             'proactive_enabled' => '0',
@@ -4492,6 +4719,7 @@ final class Bombyx_Website_Assistant
             'organization_name' => '',
             'organization_url' => '',
             'assistant_url' => 'https://bombyxlabs.com/app/integrations#turn-on-assistant',
+            'property_public' => '0',
             'site_scan_enabled' => '1',
             'site_scan_secret' => '',
             'site_scan_connection_status' => '',

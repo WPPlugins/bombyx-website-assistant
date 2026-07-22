@@ -22,11 +22,13 @@
     var BOMBYX_SIDECAR_MIN_WIDTH = 860;
     var BOMBYX_FULLSCREEN_MAX_WIDTH = 767;
     var BOMBYX_SIDECAR_WIDTH = 'clamp(420px, 32vw, 560px)';
+    var BOMBYX_FEEDBACK_MIN_DETAIL_LENGTH = 8;
     var feedbackIssueChoices = [
         {key: 'did_not_know', label: "You didn't know the answer."},
         {key: 'not_factually_correct', label: 'Not factually correct.'},
         {key: 'did_not_follow_instructions', label: "You didn't follow instructions."}
     ];
+    var assistantUnavailableMessage = 'Oops, this bot is struggling right now. Please wait a few moments and try again.';
 
     function assistantTriggerFromEvent(event) {
         if (!event || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -200,11 +202,28 @@
                 actions.appendChild(feedbackControls(meta));
             }
 
-            var sources = Array.isArray(meta.sourceLinks) && meta.sourceLinks.length && !answerHasInlineSourceLink(value, meta.sourceLinks)
+            var sources = Array.isArray(meta.sourceLinks) && meta.sourceLinks.length
+                && (!answerHasInlineSourceLink(value, meta.sourceLinks) || hasRichSourceMetadata(meta.sourceLinks))
                 ? sourceLinks(meta.sourceLinks)
                 : null;
             if (sources) {
                 actions.appendChild(sources);
+            }
+
+            if (meta.retryLabel && typeof meta.onRetry === 'function') {
+                var retry = document.createElement('button');
+                retry.type = 'button';
+                retry.className = 'bombyx-assistant__retry-button';
+                retry.textContent = meta.retryLabel;
+                retry.addEventListener('click', function () {
+                    if (retry.disabled) {
+                        return;
+                    }
+                    retry.disabled = true;
+                    retry.setAttribute('aria-disabled', 'true');
+                    meta.onRetry();
+                });
+                actions.appendChild(retry);
             }
 
             if (actions.childNodes.length) {
@@ -225,6 +244,86 @@
         }
         scrollMessagesToBottom(messages);
         return bubble;
+    }
+
+    function publicAssistantFailureMessage() {
+        return assistantUnavailableMessage;
+    }
+
+    function isPublicTokenFailure(data) {
+        var code = text(data && data.code);
+        var diagnostic = text(data && (data.token_diagnostic || (data.data && data.data.token_diagnostic)));
+        var message = text(data && data.message);
+
+        return /^bombyx_(widget_token|invalid_token)/.test(code)
+            || diagnostic.indexOf('mismatch') !== -1
+            || diagnostic === 'missing_token'
+            || diagnostic === 'missing_transient'
+            || diagnostic === 'use_limit_exceeded'
+            || /assistant page token|current page token/i.test(message);
+    }
+
+    function systemStatusMessage(code, status) {
+        var providedMessage = text(status && status.message).trim();
+        if (providedMessage) {
+            return providedMessage;
+        }
+
+        if (code === 'knowledge_compiling') {
+            return 'This assistant\'s knowledge is still compiling. Try again shortly.';
+        }
+
+        return 'The assistant is temporarily unavailable. Try again in a moment.';
+    }
+
+    function addSystemStatus(messages, status, onRetry) {
+        var panel = document.createElement('div');
+        var code = text(status && status.code);
+        panel.className = 'bombyx-assistant__system-status';
+        panel.setAttribute('role', 'status');
+        panel.setAttribute('aria-live', 'polite');
+        panel.setAttribute('data-status-code', code || 'ai_temporarily_unavailable');
+
+        var copy = document.createElement('p');
+        copy.className = 'bombyx-assistant__system-status-copy';
+        copy.textContent = systemStatusMessage(code, status);
+        panel.appendChild(copy);
+
+        if (status && status.retryable !== false && typeof onRetry === 'function') {
+            var retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'bombyx-assistant__retry-button';
+            retry.textContent = 'Retry';
+            retry.addEventListener('click', function () {
+                if (retry.disabled) {
+                    return;
+                }
+                retry.disabled = true;
+                retry.setAttribute('aria-disabled', 'true');
+                onRetry();
+            });
+            panel.appendChild(retry);
+        }
+
+        messages.appendChild(panel);
+        scrollMessagesToBottom(messages);
+
+        return panel;
+    }
+
+    function publicFailureStatus(error) {
+        var data = error && error.data && typeof error.data === 'object' ? error.data : null;
+        var message = text(data && (data.message || data.answer)).trim();
+
+        if (!error || error.publicFailure !== true || !data || data.disabled !== true || !message) {
+            return null;
+        }
+
+        return {
+            code: 'request_blocked',
+            message: message,
+            retryable: false
+        };
     }
 
     function addWorkingBubble(messages, message) {
@@ -483,6 +582,10 @@
 
     function sourceLinkMentionCandidates(links) {
         return normalizedSourceLinks(links).map(function (link) {
+            if (!link.clickable || !link.url) {
+                return null;
+            }
+
             var label = text(link.label).replace(/\s+/g, ' ').trim();
             if (label.length < 4 || label === link.url) {
                 return null;
@@ -570,12 +673,93 @@
         var list = document.createElement('div');
         list.className = 'bombyx-assistant__source-links-menu';
 
+        var close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'bombyx-assistant__source-links-close';
+        close.setAttribute('aria-label', 'Close sources');
+        close.textContent = '\u00d7';
+        close.addEventListener('click', function () {
+            wrap.open = false;
+            summary.focus();
+        });
+        list.appendChild(close);
+
+        function placeSourceMenu() {
+            var messages = wrap.closest('.bombyx-assistant__messages');
+            var summaryRect = summary.getBoundingClientRect();
+            var bounds = messages
+                ? messages.getBoundingClientRect()
+                : { top: 0, right: window.innerWidth, bottom: window.innerHeight, left: 0, height: window.innerHeight };
+            var gutter = 12;
+            var maxHeight = Math.min(420, Math.max(220, bounds.height - (gutter * 2)));
+            list.style.maxHeight = maxHeight + 'px';
+            list.style.top = gutter + 'px';
+            list.style.left = gutter + 'px';
+
+            var menuRect = list.getBoundingClientRect();
+            var menuHeight = Math.min(menuRect.height, maxHeight);
+            var menuWidth = menuRect.width;
+            var availableAbove = Math.max(0, summaryRect.top - bounds.top);
+            var availableBelow = Math.max(0, bounds.bottom - summaryRect.bottom);
+            var openBelow = availableBelow >= Math.min(menuHeight, 220) || availableBelow > availableAbove;
+            var desiredTop = openBelow
+                ? summaryRect.bottom + 8
+                : summaryRect.top - menuHeight - 8;
+            var top = Math.min(
+                Math.max(desiredTop, bounds.top + gutter),
+                bounds.bottom - menuHeight - gutter
+            );
+            var desiredLeft = summaryRect.right - menuWidth;
+            var left = Math.min(
+                Math.max(desiredLeft, bounds.left + gutter),
+                bounds.right - menuWidth - gutter
+            );
+            list.style.top = Math.max(gutter, top) + 'px';
+            list.style.left = Math.max(gutter, left) + 'px';
+        }
+
+        wrap.addEventListener('toggle', function () {
+            if (!wrap.open) {
+                list.style.removeProperty('max-height');
+                list.style.removeProperty('top');
+                list.style.removeProperty('left');
+                return;
+            }
+            window.requestAnimationFrame(placeSourceMenu);
+        });
+
         validLinks.forEach(function (link) {
-            var anchor = document.createElement('a');
-            anchor.href = link.url;
-            anchor.textContent = link.label;
-            prepareSourceLinkAnchor(anchor);
-            list.appendChild(anchor);
+            var card = link.clickable && link.url ? document.createElement('a') : document.createElement('div');
+            card.className = 'bombyx-assistant__source-card' + (link.clickable && link.url ? '' : ' bombyx-assistant__source-card--static');
+            if (link.clickable && link.url) {
+                var anchor = card;
+                anchor.href = link.url;
+                prepareSourceLinkAnchor(anchor);
+            }
+            var title = document.createElement('strong');
+            title.textContent = link.title || link.label;
+            card.appendChild(title);
+            var details = [];
+            if (link.sourceType) details.push(link.sourceType);
+            if (link.page) details.push('Page ' + link.page + (link.pageEnd && link.pageEnd !== link.page ? '-' + link.pageEnd : ''));
+            if (link.section) details.push(link.section);
+            if (link.sourceDate) details.push('Source ' + link.sourceDate);
+            if (link.effectiveDate) details.push('Effective ' + link.effectiveDate);
+            if (details.length) {
+                var meta = document.createElement('span');
+                meta.textContent = details.join(' · ');
+                card.appendChild(meta);
+            }
+            [link.freshness, link.limitation, link.conflict].filter(Boolean).forEach(function (value) {
+                var note = document.createElement('small');
+                note.textContent = value;
+                card.appendChild(note);
+            });
+            if (link.clickable && link.url) {
+                list.appendChild(anchor);
+            } else {
+                list.appendChild(card);
+            }
         });
 
         wrap.appendChild(list);
@@ -587,8 +771,23 @@
         var validLinks = normalizedSourceLinks(links);
 
         return validLinks.some(function (link) {
-            return body.indexOf(link.url.toLowerCase()) !== -1;
+            return link.url && body.indexOf(link.url.toLowerCase()) !== -1;
         }) || hasSourceTitleMention(value, validLinks);
+    }
+
+    function hasRichSourceMetadata(links) {
+        return normalizedSourceLinks(links).some(function (link) {
+            return !link.clickable
+                || !!link.sourceType
+                || !!link.page
+                || !!link.pageEnd
+                || !!link.section
+                || !!link.sourceDate
+                || !!link.effectiveDate
+                || !!link.freshness
+                || !!link.limitation
+                || !!link.conflict;
+        });
     }
 
     function normalizedSourceLinks(links) {
@@ -598,15 +797,49 @@
 
         return links.map(function (link) {
             var url = text(link && link.url);
-            if (!/^https?:\/\//i.test(url)) {
+            if (url && !/^https?:\/\//i.test(url)) {
+                return null;
+            }
+            if (url && sourceUrlExpired(url)) {
+                url = '';
+            }
+
+            var label = text(link && (link.label || link.title || url)).trim();
+            if (!label) {
                 return null;
             }
 
             return {
-                label: text(link.label || url),
-                url: url
+                label: label,
+                title: text(link.title || label),
+                url: url,
+                clickable: link.clickable !== false && !!url,
+                sourceType: text(link.source_type || link.sourceType || ''),
+                page: positiveSourcePage(link.page),
+                pageEnd: positiveSourcePage(link.page_end || link.pageEnd),
+                section: text(link.section || '').trim(),
+                sourceDate: text(link.source_date || link.sourceDate || '').trim(),
+                effectiveDate: text(link.effective_date || link.effectiveDate || '').trim(),
+                freshness: text(link.freshness || '').trim(),
+                limitation: text(link.limitation || '').trim(),
+                conflict: text(link.conflict || '').trim()
             };
         }).filter(Boolean).slice(0, 5);
+    }
+
+    function sourceUrlExpired(value) {
+        try {
+            var expires = parseInt(new URL(value).searchParams.get('expires'), 10);
+
+            return isFinite(expires) && expires > 0 && expires * 1000 <= Date.now();
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function positiveSourcePage(value) {
+        var page = parseInt(value, 10);
+        return isFinite(page) && page > 0 ? page : 0;
     }
 
     function contextUrl(value) {
@@ -631,7 +864,7 @@
 
     function sensitivePath(path) {
         var segments = text(path || '/').split('/').filter(Boolean);
-        var privateWords = {'reset-password': true, 'password': true, 'checkout': true, 'account': true, 'order': true, 'orders': true, 'session': true, 'users': true, 'user': true, 'billing': true, 'payment': true, 'login': true, 'register': true, 'signup': true, 'admin': true, 'wp-admin': true};
+        var privateWords = {reset: true, password: true, checkout: true, account: true, order: true, orders: true, session: true, users: true, user: true, billing: true, payment: true, login: true, register: true, signup: true, admin: true};
         return segments.some(function (segment, index) {
             var decoded = '';
             try {
@@ -640,8 +873,10 @@
                 decoded = text(segment).toLowerCase();
             }
             var previous = text(segments[index - 1] || '').toLowerCase();
-            return !!privateWords[decoded]
-                || !!privateWords[previous]
+            var privateToken = decoded.split(/[^a-z0-9]+/).some(function (token) { return !!privateWords[token]; });
+            var previousPrivateToken = previous.split(/[^a-z0-9]+/).some(function (token) { return !!privateWords[token]; });
+            return privateToken
+                || previousPrivateToken
                 || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(decoded)
                 || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(decoded)
                 || /^[a-z0-9_-]{24,}$/i.test(decoded)
@@ -711,6 +946,7 @@
             parseWidgetTokens: parseWidgetTokens,
             widgetTokenFrom: widgetTokenFrom,
             tokenPageUrl: tokenPageUrl,
+            normalizedSourceLinks: normalizedSourceLinks,
             normalizeWindowSize: normalizeWindowSize,
             normalizeWindowMode: normalizeWindowMode,
             normalizeBoolean: normalizeBoolean,
@@ -729,6 +965,10 @@
             removeWorkingBubble: removeWorkingBubble,
             createAssistantAvatar: createAssistantAvatar,
             addBubble: addBubble,
+            publicAssistantFailureMessage: publicAssistantFailureMessage,
+            isPublicTokenFailure: isPublicTokenFailure,
+            systemStatusMessage: systemStatusMessage,
+            publicFailureStatus: publicFailureStatus,
             renderFormattedAnswer: renderFormattedAnswer,
             answerHasInlineSourceLink: answerHasInlineSourceLink,
             isPanelOpen: isPanelOpen,
@@ -1175,6 +1415,10 @@
                 showError('Please describe what needs fixing.');
                 return;
             }
+            if (suggestedAnswer.length < BOMBYX_FEEDBACK_MIN_DETAIL_LENGTH) {
+                showError('Please describe the better answer in at least ' + BOMBYX_FEEDBACK_MIN_DETAIL_LENGTH + ' characters.');
+                return;
+            }
             submitIssue({
                 feedback_issue: 'other',
                 feedback_issue_label: 'Other'
@@ -1481,7 +1725,7 @@
     function normalizeWindowMode(value) {
         value = text(value).toLowerCase();
 
-        return value === 'fullscreen' || value === 'sidecar'
+        return value === 'fullscreen' || value === 'sidecar' || value === 'half'
             ? value
             : normalizeWindowSize(value);
     }
@@ -1505,8 +1749,10 @@
     }
 
     function normalizeMobileMode(value) {
-        return text(value).toLowerCase() === 'default'
-            ? 'default'
+        value = text(value).toLowerCase();
+
+        return value === 'default' || value === 'fullscreen' || value === 'half'
+            ? value
             : 'fullscreen';
     }
 
@@ -1822,7 +2068,7 @@
                 && document.body.classList.contains('bombyx-assistant-sidecar-open')
                 && !document.body.style.transition
             ) {
-                document.body.style.transition = 'padding-right .22s cubic-bezier(.2, .8, .2, 1)';
+                document.body.style.transition = 'margin-right .22s cubic-bezier(.2, .8, .2, 1)';
             }
         });
     }
@@ -1863,16 +2109,15 @@
         var windowSize = normalizeWindowSize(root.dataset.windowSize || 'comfortable');
         var allowExpand = normalizeBoolean(root.dataset.allowExpand, true);
         var mobileMode = normalizeMobileMode(root.dataset.mobileMode || 'fullscreen');
+        var openByDefault = normalizeBoolean(root.dataset.openByDefault, false);
         var showFeedback = root.dataset.showFeedback !== '0';
-        var proactiveEnabled = root.dataset.proactiveEnabled !== '0';
-        var proactiveDelaySeconds = boundedNumber(root.dataset.proactiveDelaySeconds, 12, 3, 300);
-        var proactiveCooldownHours = boundedNumber(root.dataset.proactiveCooldownHours, 24, 1, 168);
-        var proactiveMaxPrompts = boundedNumber(root.dataset.proactiveMaxPromptsPerSession, 1, 1, 3);
         var proactiveUsePageHistory = root.dataset.proactiveUsePageHistory !== '0';
         var sharedDeviceMode = root.dataset.sharedDeviceMode === '1' || root.dataset.sharedDeviceMode === 'true';
+        var propertyPublic = root.dataset.propertyPublic === '1' || root.dataset.propertyPublic === 'true';
         var hostFullscreenViewport = normalizeBoolean(root.dataset.hostFullscreenViewport, fullscreenViewport());
         var hostWindowMode = '';
         var windowControlsSignature = '';
+        var lastNewChatControlIntentAt = 0;
         var proactiveExcludedPaths = [];
         try {
             proactiveExcludedPaths = JSON.parse(root.dataset.proactiveExcludedPaths || '[]');
@@ -1914,16 +2159,20 @@
         var visitorSentMessage = !!sessionInteraction.visitorSentMessage;
         var manuallyOpened = !!sessionInteraction.manuallyOpened;
         var assistantShouldReopen = !!sessionInteraction.assistantOpen;
-        var proactiveTimers = [];
-        var proactiveRequestInFlight = false;
+        var defaultOpenSuppressed = !!sessionInteraction.defaultOpenSuppressed;
         var proactiveShown = false;
         var pendingProactiveEventId = '';
         var pendingProactiveEventToken = '';
         var pendingProactivePromptText = '';
+        var pendingPresenceMoment = null;
+        var presenceRuntime = null;
+        var parentPresenceHandoff = null;
+        var lastPresenceHandoffSignatureSent = '';
+        var presenceLearnMoreContext = '';
+        var presenceLearnMoreSubmitting = false;
         var visibleStartedAt = document.visibilityState === 'hidden' ? 0 : Date.now();
         var activeVisibleMs = 0;
         var maxScrollDepth = 0;
-        var highIntentTerms = ['pricing', 'price', 'services', 'service', 'product', 'shop', 'contact', 'booking', 'quote', 'estimate', 'schedule', 'demo', 'faq', 'support', 'help'];
         var frameMode = displayMode === 'frame';
         var sharedDeviceInactivityMs = 15 * 60 * 1000;
         var lastWidgetInteractionAt = Date.now();
@@ -1971,50 +2220,67 @@
             }
         }
 
+        function analyticsPositiveId(value) {
+            var id = parseInt(value, 10);
+            if (!isFinite(id) || id < 1) {
+                return '';
+            }
+            return id;
+        }
+
         function emitAssistantEvent(name, metadata, options) {
-            options = options || {};
-            if (!eventsUrl) {
-                return;
-            }
-            if (options.once && analyticsSent[name]) {
-                return;
-            }
-            if (options.once) {
-                analyticsSent[name] = true;
-            }
-            var payload = withFrameAuth({
-                widget_key: widgetKey,
-                widget_token: widgetTokenFor('events'),
-                event_id: options.eventId || analyticsEventId(name),
-                event_name: name,
-                event_source: frameMode ? 'widget_frame' : 'wordpress_plugin',
-                visitor_id: getVisitorId(),
-                session_id: analyticsSessionId(),
-                conversation_token: currentConversationToken(),
-                proactive_prompt_event_id: options.proactivePromptEventId || pendingProactiveEventId || '',
-                message_id: options.messageId || '',
-                page_context: options.pageContext || proactivePageContext(),
-                metadata: metadata || {},
-                occurred_at: new Date().toISOString()
-            });
-            var body = JSON.stringify(payload);
-            if (options.beacon && navigator.sendBeacon) {
-                try {
-                    if (navigator.sendBeacon(eventsUrl, new Blob([body], {type: 'application/json'}))) {
-                        return;
-                    }
-                } catch (error) {}
-            }
-            fetch(eventsUrl, {
-                method: 'POST',
-                credentials: 'same-origin',
-                keepalive: !!options.keepalive,
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json'
-                },
-                body: body
-            }).catch(function () {});
+            try {
+                options = options || {};
+                if (!eventsUrl) {
+                    return;
+                }
+                if (options.once && analyticsSent[name]) {
+                    return;
+                }
+                if (options.once) {
+                    analyticsSent[name] = true;
+                }
+                var proactivePromptEventId = analyticsPositiveId(options.proactivePromptEventId || pendingProactiveEventId);
+                var messageId = analyticsPositiveId(options.messageId);
+                var eventPayload = {
+                    widget_key: widgetKey,
+                    widget_token: widgetTokenFor('events'),
+                    event_id: options.eventId || analyticsEventId(name),
+                    event_name: name,
+                    event_source: frameMode ? 'widget_frame' : 'wordpress_plugin',
+                    visitor_id: getVisitorId(),
+                    session_id: analyticsSessionId(),
+                    conversation_token: currentConversationToken(),
+                    page_context: options.pageContext || proactivePageContext(),
+                    metadata: metadata || {},
+                    occurred_at: new Date().toISOString()
+                };
+                if (proactivePromptEventId) {
+                    eventPayload.proactive_prompt_event_id = proactivePromptEventId;
+                }
+                if (messageId) {
+                    eventPayload.message_id = messageId;
+                }
+                var payload = withFrameAuth(eventPayload);
+                var body = JSON.stringify(payload);
+                if (options.beacon && navigator.sendBeacon) {
+                    try {
+                        if (navigator.sendBeacon(eventsUrl, new Blob([body], {type: 'application/json'}))) {
+                            return;
+                        }
+                    } catch (error) {}
+                }
+                fetch(eventsUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    keepalive: !!options.keepalive,
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json'
+                    },
+                    body: body
+                }).catch(function () {});
+            } catch (error) {}
         }
 
         root.addEventListener('bombyx:source-link-clicked', function (event) {
@@ -2029,16 +2295,55 @@
         root.dataset.allowExpand = allowExpand ? '1' : '0';
         root.dataset.mobileMode = mobileMode;
         var assistantViewportSyncQueued = false;
+        var stableAssistantViewportHeight = 0;
+        var stableAssistantViewportWidth = 0;
 
-        function assistantViewportHeightValue() {
+        function roundedViewportValue(value) {
+            return value && isFinite(value) ? Math.max(1, Math.round(value)) : 0;
+        }
+
+        function layoutViewportHeightValue() {
+            return roundedViewportValue(window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0);
+        }
+
+        function layoutViewportWidthValue() {
+            return roundedViewportValue(window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0);
+        }
+
+        function visualViewportHeightValue() {
             var viewport = window.visualViewport;
-            var height = viewport && viewport.height ? viewport.height : window.innerHeight;
+            return roundedViewportValue(viewport && viewport.height ? viewport.height : 0);
+        }
 
-            if (height && isFinite(height)) {
-                return Math.max(1, Math.round(height)) + 'px';
+        function stableFrameFullscreenViewportHeightValue(layoutHeight, visualHeight) {
+            var layoutWidth = layoutViewportWidthValue();
+
+            if (!layoutHeight) {
+                return visualHeight || 0;
             }
 
-            return '';
+            if (!stableAssistantViewportHeight
+                || Math.abs(layoutHeight - stableAssistantViewportHeight) > 160
+                || Math.abs(layoutWidth - stableAssistantViewportWidth) > 48) {
+                stableAssistantViewportHeight = layoutHeight;
+                stableAssistantViewportWidth = layoutWidth;
+            }
+
+            if (document.activeElement === input && visualHeight && stableAssistantViewportHeight - visualHeight > 160) {
+                return visualHeight;
+            }
+
+            return stableAssistantViewportHeight;
+        }
+
+        function assistantViewportHeightValue() {
+            var layoutHeight = layoutViewportHeightValue();
+            var visualHeight = visualViewportHeightValue();
+            var height = frameMode && currentWindowMode() === 'fullscreen'
+                ? stableFrameFullscreenViewportHeightValue(layoutHeight, visualHeight)
+                : (visualHeight || layoutHeight);
+
+            return height ? height + 'px' : '';
         }
 
         function syncAssistantViewportHeight() {
@@ -2092,10 +2397,12 @@
             } catch (error) {}
         }
 
-        function postResizeModeToParent(mode) {
+        function postResizeModeToParent(mode, autoFullscreen) {
             postParentMessage('bombyx:resize-mode', {
                 mode: normalizeWindowMode(mode),
-                auto_viewport: root.dataset.autoFullscreen === '1'
+                auto_viewport: autoFullscreen === undefined
+                    ? root.dataset.autoFullscreen === '1'
+                    : !!autoFullscreen
             });
         }
 
@@ -2106,6 +2413,10 @@
         function defaultOpenMode() {
             if (frameMode && hostWindowMode) {
                 return hostWindowMode;
+            }
+
+            if (mobileMode === 'half' && !isInlineMode(displayMode) && (frameMode ? hostWindowMode === 'half' : fullscreenViewport())) {
+                return 'half';
             }
 
             if (autoFullscreenViewport() && !isInlineMode(displayMode)) {
@@ -2146,7 +2457,7 @@
         }
 
         function autoFullscreenViewport() {
-            return frameMode ? hostFullscreenViewport : fullscreenViewport();
+            return mobileMode === 'fullscreen' && (frameMode ? hostFullscreenViewport : fullscreenViewport());
         }
 
         function canShowExpandControl() {
@@ -2154,6 +2465,18 @@
                 && !isInlineMode(displayMode)
                 && (!autoFullscreenViewport()
                     || (currentWindowMode() === 'fullscreen' && root.dataset.autoFullscreen !== '1'));
+        }
+
+        function shouldShowMinimizeControl(displayMode, frameMode, mode, defaultMode) {
+            if (isInlineMode(displayMode)) {
+                return mode !== defaultMode;
+            }
+
+            if (frameMode) {
+                return mode === 'sidecar' || mode === 'fullscreen' || mode === 'half';
+            }
+
+            return true;
         }
 
         function applyDocumentSidecarOffset(active) {
@@ -2171,16 +2494,20 @@
                     body.setAttribute('data-bombyx-sidecar-previous-padding-right', body.style.paddingRight || '');
                 }
 
+                if (!body.hasAttribute('data-bombyx-sidecar-previous-margin-right')) {
+                    body.setAttribute('data-bombyx-sidecar-previous-margin-right', body.style.marginRight || '');
+                }
+
                 if (!body.hasAttribute('data-bombyx-sidecar-previous-transition')) {
                     body.setAttribute('data-bombyx-sidecar-previous-transition', body.style.transition || '');
                 }
 
                 body.classList.add('bombyx-assistant-sidecar-open');
                 body.style.setProperty('--bombyx-assistant-sidecar-width', BOMBYX_SIDECAR_WIDTH);
-                body.style.paddingRight = BOMBYX_SIDECAR_WIDTH;
+                body.style.marginRight = BOMBYX_SIDECAR_WIDTH;
 
                 if (!body.style.transition && !(root.classList && root.classList.contains('bombyx-assistant--initializing'))) {
-                    body.style.transition = 'padding-right .22s cubic-bezier(.2, .8, .2, 1)';
+                    body.style.transition = 'margin-right .22s cubic-bezier(.2, .8, .2, 1)';
                 }
 
                 return;
@@ -2189,6 +2516,11 @@
             if (body.hasAttribute('data-bombyx-sidecar-previous-padding-right')) {
                 body.style.paddingRight = body.getAttribute('data-bombyx-sidecar-previous-padding-right') || '';
                 body.removeAttribute('data-bombyx-sidecar-previous-padding-right');
+            }
+
+            if (body.hasAttribute('data-bombyx-sidecar-previous-margin-right')) {
+                body.style.marginRight = body.getAttribute('data-bombyx-sidecar-previous-margin-right') || '';
+                body.removeAttribute('data-bombyx-sidecar-previous-margin-right');
             }
 
             if (body.hasAttribute('data-bombyx-sidecar-previous-transition')) {
@@ -2211,7 +2543,8 @@
             }
             emitAssistantEvent('assistant_opened', {
                 open_reason: options.openReason || (pendingProactiveEventId ? 'proactive' : 'launcher'),
-                window_mode: currentWindowMode()
+                window_mode: currentWindowMode(),
+                mobile_mode: mobileMode
             });
         }
 
@@ -2222,9 +2555,13 @@
             }
             applyDocumentSidecarOffset(false);
             markAssistantClosed();
+            if (options.suppressDefaultOpen !== false) {
+                markDefaultOpenSuppressed();
+            }
             emitAssistantEvent('assistant_closed', {
                 close_reason: reason || 'close',
-                window_mode: currentWindowMode()
+                window_mode: currentWindowMode(),
+                mobile_mode: mobileMode
             });
             setPanelOpen(panel, launcher, input, false, options);
         }
@@ -2478,17 +2815,6 @@
                 || normalized === 'i can send this to the right person.';
         }
 
-        function isUnsafeInternalAnswer(answer) {
-            var value = text(answer).trim();
-            if (!value) {
-                return false;
-            }
-
-            return /\b(final_answer|additionalProperties|schema|json|template_key|source_answer|evidence package)\b/i.test(value)
-                || /["']?\s*type\s*["']?\s*:\s*["']?\s*object\s*["']?/i.test(value)
-                || /["']?\s*properties\s*["']?\s*:\s*\{[\s\S]*["']?\s*final_answer\s*["']?/i.test(value);
-        }
-
         function frameStatusQuery() {
             var query = '?widget_key=' + encodeURIComponent(widgetKey)
                 + '&widget_token=' + encodeURIComponent(widgetTokenFor('status'))
@@ -2558,7 +2884,7 @@
         } else if (frameMode) {
             root.style.boxSizing = 'border-box';
             root.style.display = 'flex';
-            root.style.height = 'var(--bombyx-assistant-viewport-height, 100vh)';
+            root.style.height = '100%';
             root.style.margin = '0';
             root.style.padding = '0';
             root.style.width = '100%';
@@ -2594,7 +2920,7 @@
 
             var nextMode = normalizeWindowMode(mode);
 
-            if (isInlineMode(displayMode) && (nextMode === 'fullscreen' || nextMode === 'sidecar')) {
+            if (isInlineMode(displayMode) && (nextMode === 'fullscreen' || nextMode === 'sidecar' || nextMode === 'half')) {
                 nextMode = configuredDefaultMode();
             }
 
@@ -2606,7 +2932,7 @@
             if (frameMode && options.notifyParent !== false) {
                 var parentWindowModeKey = nextMode + ':' + nextAutoFullscreen;
                 pendingParentWindowModeKey = parentWindowModeKey;
-                postResizeModeToParent(nextMode);
+                postResizeModeToParent(nextMode, nextAutoFullscreen === '1');
                 afterParentShellModeFrame(function () {
                     if (pendingParentWindowModeKey !== parentWindowModeKey) {
                         return;
@@ -2660,6 +2986,18 @@
             setPanelOpen(panel, launcher, input, false);
         }
 
+        function markNewChatControlIntent() {
+            lastNewChatControlIntentAt = Date.now();
+        }
+
+        function shouldAcceptNewChatClick(event) {
+            if (event && event.detail === 0) {
+                return true;
+            }
+
+            return Date.now() - lastNewChatControlIntentAt <= 1500;
+        }
+
         function updateHeaderControls() {
             if (!windowControls) {
                 return;
@@ -2667,7 +3005,7 @@
 
             var mode = currentWindowMode();
             var showExpandControl = canShowExpandControl();
-            var showMinimizeControl = !isInlineMode(displayMode) || mode !== configuredDefaultMode();
+            var showMinimizeControl = shouldShowMinimizeControl(displayMode, frameMode, mode, configuredDefaultMode());
             var signature = [
                 mode,
                 showExpandControl ? 'expand' : 'no-expand',
@@ -2683,7 +3021,14 @@
             windowControls.textContent = '';
 
             var newChatButton = createIconButton('new-chat', 'New chat', iconSvg);
-            newChatButton.addEventListener('click', function () {
+            newChatButton.addEventListener('pointerdown', markNewChatControlIntent, {passive: true});
+            newChatButton.addEventListener('touchstart', markNewChatControlIntent, {passive: true});
+            newChatButton.addEventListener('click', function (event) {
+                if (!shouldAcceptNewChatClick(event)) {
+                    event.preventDefault();
+                    return;
+                }
+
                 setNewChatConfirmOpen(true);
             });
             newChatButton.addEventListener('keydown', function (event) {
@@ -2701,13 +3046,30 @@
                     ? 'Restore chat size'
                     : 'Expand chat';
                 var expandButton = createIconButton(mode === 'fullscreen' ? 'restore' : 'expand', expandLabel, iconSvg);
-                expandButton.addEventListener('click', function () {
+                var lastPointerExpandAt = 0;
+                var activateExpandButton = function () {
                     if (currentWindowMode() === 'fullscreen') {
                         restoreWindowMode();
                         return;
                     }
 
                     expandWindowMode();
+                };
+                expandButton.addEventListener('pointerup', function (event) {
+                    if (event.button && event.button !== 0) {
+                        return;
+                    }
+
+                    lastPointerExpandAt = Date.now();
+                    activateExpandButton();
+                });
+                expandButton.addEventListener('click', function (event) {
+                    if (lastPointerExpandAt && Date.now() - lastPointerExpandAt < 500) {
+                        event.preventDefault();
+                        return;
+                    }
+
+                    activateExpandButton();
                 });
                 windowControls.appendChild(expandButton);
             }
@@ -2748,8 +3110,8 @@
 
             updateHeaderControls();
 
-            if (frameMode && options.notifyParent !== false) {
-                postResizeModeToParent(currentWindowMode());
+            if (frameMode) {
+                return;
             }
         }
 
@@ -2825,10 +3187,11 @@
         var formRow = document.createElement('div');
         formRow.className = 'bombyx-assistant__input-row';
         var input = document.createElement('textarea');
-        input.rows = 2;
+        input.rows = propertyPublic ? 1 : 2;
         input.required = false;
         input.autocomplete = 'off';
         input.placeholder = questionPlaceholder;
+        input.setAttribute('aria-label', propertyPublic ? 'Ask a question about this home' : 'Ask a question');
         var attachmentInput = document.createElement('input');
         attachmentInput.type = 'file';
         attachmentInput.accept = 'image/png,image/jpeg,image/webp';
@@ -2849,7 +3212,7 @@
         disclosure.className = 'bombyx-assistant__disclosure';
         disclosure.setAttribute('role', 'note');
         var disclosureText = document.createElement('span');
-        disclosureText.textContent = 'This is AI. It can make mistakes.';
+        disclosureText.textContent = 'I do my best, but I can get things wrong.';
         var disclosureTooltipWrap = document.createElement('span');
         disclosureTooltipWrap.className = 'bombyx-assistant__disclosure-tooltip-wrap';
         var disclosureButton = document.createElement('button');
@@ -2862,7 +3225,9 @@
         disclosureButton.textContent = 'i';
         disclosureTooltip.className = 'bombyx-assistant__disclosure-tooltip';
         disclosureTooltip.setAttribute('role', 'tooltip');
-        disclosureTooltip.textContent = 'Answers are based on information this organization provided. AI can misunderstand questions or leave things out, because even trained robots have off days. For important details, contact the organization directly.';
+        disclosureTooltip.textContent = propertyPublic
+            ? 'I use records the owner shared, but I may misread or miss a detail. Check the linked records and ask the right professional before making an important decision.'
+            : 'I answer from information this organization shared, but I may misunderstand a question or miss a detail. For anything important, check with the organization.';
         disclosureTooltipWrap.appendChild(disclosureButton);
         disclosureTooltipWrap.appendChild(disclosureTooltip);
         disclosure.appendChild(disclosureText);
@@ -3719,16 +4084,20 @@
         }
 
         attachButton.addEventListener('click', function () {
+            if (window.stopAssistantPresence) window.stopAssistantPresence('attachment_interaction');
             attachmentInput.click();
         });
         attachmentInput.addEventListener('change', function () {
+            if (window.stopAssistantPresence) window.stopAssistantPresence('attachment_interaction');
             addAttachmentFiles(Array.from(attachmentInput.files || []));
             attachmentInput.value = '';
         });
 
         formRow.appendChild(input);
-        formRow.appendChild(attachmentInput);
-        formRow.appendChild(attachButton);
+        if (!propertyPublic) {
+            formRow.appendChild(attachmentInput);
+            formRow.appendChild(attachButton);
+        }
         var dictationControl = createDictationControl();
         if (dictationControl) {
             formRow.appendChild(dictationControl);
@@ -3749,6 +4118,7 @@
 
         if (launcher) {
             launcher.addEventListener('click', function () {
+                if (window.stopAssistantPresence) window.stopAssistantPresence('launcher_interaction');
                 markManualOpen();
                 if (isPanelOpen(panel)) {
                     closeAssistantPanel('launcher_toggle');
@@ -3767,6 +4137,7 @@
                 }
 
                 event.preventDefault();
+                if (window.stopAssistantPresence) window.stopAssistantPresence('external_open');
                 markManualOpen();
                 openAssistantPanel({
                     focus: triggerWantsFocus(trigger)
@@ -3774,8 +4145,13 @@
             });
         }
 
-        function recordWidgetInteraction() {
+        function recordWidgetInteraction(event) {
             lastWidgetInteractionAt = Date.now();
+            var target = event && event.target;
+            if (target && target.closest && target.closest('.bombyx-presence')) {
+                return;
+            }
+            if (window.stopAssistantPresence) window.stopAssistantPresence('widget_interaction');
         }
 
         function currentNewChatButton() {
@@ -3784,8 +4160,11 @@
 
         function resetLocalConversation(options) {
             options = options || {};
+            if (window.stopAssistantPresence) window.stopAssistantPresence('new_chat');
             revokeSentAttachmentPreviewUrls();
             clearStoredMessages(historyStorageKey, visitorStorageKey, conversationTokenKey);
+            if (window.localStorage) {
+            }
             clearProactiveState();
             clearSessionInteraction();
             if (isPanelOpen(panel)) {
@@ -3881,27 +4260,114 @@
             }, 60 * 1000);
         }
 
+        function syncFocusedComposerViewport() {
+            if (document.activeElement !== input) {
+                return;
+            }
+
+            syncAssistantViewportHeight();
+            resizeQuestionField(input);
+            scrollMessagesToBottom(messages);
+
+            if (form && typeof form.scrollIntoView === 'function') {
+                try {
+                    form.scrollIntoView({block: 'nearest', inline: 'nearest'});
+                } catch (error) {}
+            }
+        }
+
+        function scheduleFocusedComposerViewportSync() {
+            syncFocusedComposerViewport();
+
+            if (window.requestAnimationFrame) {
+                window.requestAnimationFrame(syncFocusedComposerViewport);
+            } else {
+                window.setTimeout(syncFocusedComposerViewport, 0);
+            }
+
+            window.setTimeout(syncFocusedComposerViewport, 90);
+            window.setTimeout(syncFocusedComposerViewport, 260);
+            window.setTimeout(syncFocusedComposerViewport, 520);
+        }
+
         window.addEventListener('resize', function () {
             scheduleAssistantViewportSync();
             handleViewportModeChange();
+            if (document.activeElement === input) {
+                scheduleFocusedComposerViewportSync();
+            }
         });
         if (window.visualViewport && window.visualViewport.addEventListener) {
-            window.visualViewport.addEventListener('resize', scheduleAssistantViewportSync);
-            window.visualViewport.addEventListener('scroll', scheduleAssistantViewportSync);
+            window.visualViewport.addEventListener('resize', function () {
+                scheduleAssistantViewportSync();
+                if (document.activeElement === input) {
+                    scheduleFocusedComposerViewportSync();
+                }
+            });
+            window.visualViewport.addEventListener('scroll', function () {
+                scheduleAssistantViewportSync();
+                if (document.activeElement === input) {
+                    scheduleFocusedComposerViewportSync();
+                }
+            });
         }
         window.addEventListener('orientationchange', function () {
             window.setTimeout(function () {
                 syncAssistantViewportHeight();
                 handleViewportModeChange();
+                scheduleFocusedComposerViewportSync();
             }, 50);
         });
         updateHeaderControls();
         handleViewportModeChange();
 
         var tokenRefreshPromise = null;
-        var tokenRefreshReloadShown = false;
 
-        function refreshWidgetTokens() {
+        function applyWidgetTokenResponse(data) {
+            if (data && data.tokens && typeof data.tokens === 'object') {
+                widgetTokens = data.tokens;
+                root.dataset.widgetTokens = JSON.stringify(widgetTokens);
+            }
+
+            return widgetTokens;
+        }
+
+        function tokenRefreshRequest(payload) {
+            return fetch(tokensUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payload)
+            }).then(function (response) {
+                return response ? response.json().catch(function () {
+                    return {};
+                }).then(function (data) {
+                    if (!response.ok) {
+                        var error = new Error(publicAssistantFailureMessage());
+                        error.publicFailure = true;
+                        error.tokenFailure = isPublicTokenFailure(data);
+                        error.status = response.status;
+                        error.data = data;
+                        throw error;
+                    }
+                    return data;
+                }) : null;
+            }).then(applyWidgetTokenResponse);
+        }
+
+        function bootstrapWidgetTokens() {
+            return tokenRefreshRequest({
+                widget_key: widgetKey,
+                page_url: renderedPageUrl,
+                bootstrap: true
+            });
+        }
+
+        function refreshWidgetTokens(options) {
+            options = options || {};
             if (!tokensUrl || !widgetKey) {
                 return Promise.resolve(widgetTokens);
             }
@@ -3909,44 +4375,21 @@
                 return tokenRefreshPromise;
             }
 
-            tokenRefreshPromise = fetch(tokensUrl, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
+            var token = widgetTokenFor('tokens');
+            var request = token
+                ? tokenRefreshRequest({
                     widget_key: widgetKey,
                     page_url: renderedPageUrl,
-                    widget_token: widgetTokenFor('tokens')
+                    widget_token: token
                 })
-            }).then(function (response) {
-                return response ? response.json().catch(function () {
-                    return {};
-                }).then(function (data) {
-                    if (!response.ok) {
-                        var message = text(data && data.message) || 'Assistant page tokens expired. Please reload this page and try again.';
-                        var error = new Error(message);
-                        error.reloadRequired = !!(data && data.reload_required);
-                        throw error;
-                    }
-                    return data;
-                }) : null;
-            }).then(function (data) {
-                if (data && data.tokens && typeof data.tokens === 'object') {
-                    widgetTokens = data.tokens;
-                    root.dataset.widgetTokens = JSON.stringify(widgetTokens);
-                }
+                : Promise.reject({tokenFailure: true});
 
-                return widgetTokens;
-            }).catch(function (error) {
-                if (error && error.reloadRequired && messages && !tokenRefreshReloadShown) {
-                    tokenRefreshReloadShown = true;
-                    addBubble(messages, error.message || 'Assistant page tokens expired. Please reload this page and try again.', 'assistant');
+            tokenRefreshPromise = request.catch(function (error) {
+                if (options.bootstrap === false) {
                     throw error;
                 }
-                return widgetTokens;
+
+                return bootstrapWidgetTokens();
             }).finally(function () {
                 tokenRefreshPromise = null;
             });
@@ -3995,6 +4438,27 @@
             } catch (error) {}
         }
 
+        function loadSessionJson(key, fallback) {
+            if (!window.sessionStorage) {
+                return fallback;
+            }
+            try {
+                var parsed = JSON.parse(sessionStorage.getItem(key) || '');
+                return parsed && typeof parsed === 'object' ? parsed : fallback;
+            } catch (error) {
+                return fallback;
+            }
+        }
+
+        function saveSessionJson(key, value) {
+            if (!window.sessionStorage) {
+                return;
+            }
+            try {
+                sessionStorage.setItem(key, JSON.stringify(value));
+            } catch (error) {}
+        }
+
         function proactiveState() {
             var state = loadJson(proactiveStorageKey, {});
             state.promptCountThisSession = parseInt(state.promptCountThisSession, 10) || 0;
@@ -4039,11 +4503,13 @@
             visitorSentMessage = false;
             manuallyOpened = false;
             assistantShouldReopen = false;
+            defaultOpenSuppressed = false;
         }
 
         function markManualOpen() {
             manuallyOpened = true;
-            saveSessionInteraction({manuallyOpened: true});
+            defaultOpenSuppressed = false;
+            saveSessionInteraction({manuallyOpened: true, defaultOpenSuppressed: false});
         }
 
         function markAssistantOpen() {
@@ -4054,6 +4520,11 @@
         function markAssistantClosed() {
             assistantShouldReopen = false;
             saveSessionInteraction({assistantOpen: false});
+        }
+
+        function markDefaultOpenSuppressed() {
+            defaultOpenSuppressed = true;
+            saveSessionInteraction({defaultOpenSuppressed: true});
         }
 
         function markVisitorSentMessage() {
@@ -4125,105 +4596,8 @@
             }
         }
 
-        function pathExcluded() {
-            var path = window.location.pathname || '/';
-            return proactiveExcludedPaths.some(function (excluded) {
-                excluded = '/' + text(excluded).replace(/^\/+/, '').replace(/\/+$/, '');
-                return excluded !== '/' && (path === excluded || path.indexOf(excluded + '/') === 0);
-            });
-        }
-
-        function cooldownActive(state) {
-            return state.lastShownAt && (Date.now() - state.lastShownAt) < proactiveCooldownHours * 60 * 60 * 1000;
-        }
-
-        function pageIntentText() {
-            return text(window.location.pathname || '') + ' ' + text(document.title || '');
-        }
-
-        function highIntentPage() {
-            var haystack = pageIntentText().toLowerCase();
-            return highIntentTerms.some(function (term) {
-                return haystack.indexOf(term) !== -1;
-            });
-        }
-
-        function trailHasIntent(trail) {
-            return (trail || []).some(function (item) {
-                var value = '';
-                try {
-                    value = text(new URL(item.url || '').pathname) + ' ' + text(item.title || '');
-                } catch (error) {
-                    value = text(item && item.title);
-                }
-                value = value.toLowerCase();
-
-                return highIntentTerms.some(function (term) {
-                    return value.indexOf(term) !== -1;
-                });
-            });
-        }
-
-        function externalReferrerPresent() {
-            try {
-                var referrer = document.referrer ? new URL(document.referrer) : null;
-                return !!(referrer && referrer.hostname && referrer.hostname !== window.location.hostname);
-            } catch (error) {
-                return false;
-            }
-        }
-
-        function engagementScore(context) {
-            var state = proactiveState();
-            var score = 0;
-
-            if (highIntentPage()) {
-                score += 40;
-            }
-            if ((context.max_scroll_depth || 0) >= 40) {
-                score += 25;
-            }
-            if ((context.page_trail || []).length >= 1) {
-                score += 25;
-            }
-            if ((context.active_ms || 0) >= 8000) {
-                score += 20;
-            }
-            if (externalReferrerPresent()) {
-                score += 15;
-            }
-            if (trailHasIntent(context.page_trail || [])) {
-                score += 15;
-            }
-            if (pathExcluded() || visitorSentMessage || manuallyOpened || cooldownActive(state)) {
-                score -= 100;
-            }
-
-            return Math.max(0, Math.min(200, score));
-        }
-
-        function triggerReason(kind, context) {
-            if (kind === 'scroll_depth') {
-                return 'scroll_depth';
-            }
-            if (kind === 'page_journey') {
-                return 'page_journey';
-            }
-            if (kind === 'return_visit') {
-                return 'return_visit';
-            }
-            if (kind === 'exit_intent') {
-                return 'exit_intent';
-            }
-            if (kind === 'fallback_timer') {
-                return 'fallback_timer';
-            }
-
-            return highIntentPage() || trailHasIntent(context.page_trail || []) ? 'high_intent_page' : 'fallback_timer';
-        }
-
         function pageTrail() {
-            var trail = loadJson(pageTrailStorageKey, {items: []});
+            var trail = loadSessionJson(pageTrailStorageKey, {items: []});
             var items = Array.isArray(trail.items) ? trail.items : [];
             var currentUrl = renderedPageUrl;
             var filtered = items.filter(function (item) {
@@ -4239,7 +4613,7 @@
                 title: redactTitle(document.title || ''),
                 active_ms: currentActiveMs()
             });
-            saveJson(pageTrailStorageKey, {items: filtered.slice(-10)});
+            saveSessionJson(pageTrailStorageKey, {items: filtered.slice(-10)});
 
             return proactiveUsePageHistory ? filtered.slice(0, -1) : [];
         }
@@ -4260,57 +4634,17 @@
             };
         }
 
-        function canRequestProactiveOpening() {
-            if (displayMode !== 'bubble' || !proactiveEnabled || !proactiveUrl || !launcher) {
-                return false;
-            }
-            if (!panel.hidden || isPanelOpen(panel) || visitorSentMessage || manuallyOpened || pathExcluded() || proactiveRequestInFlight || proactiveShown) {
-                return false;
-            }
-            var state = proactiveState();
-            return state.promptCountThisSession < proactiveMaxPrompts && !cooldownActive(state);
-        }
-
-        function showProactivePrompt(data) {
-            var prompt = text(data.prompt || '').trim();
-            if (!prompt || !canRequestProactiveOpening()) {
+        function syncPageIdentity() {
+            if (frameMode) {
                 return;
             }
-
-            openAssistantPanel({ focus: false });
-            addBubble(messages, prompt, 'assistant', { forcePanelOpen: true });
-            rememberMessage(historyStorageKey, history, 'assistant', prompt);
-            window.setTimeout(function () {
-                openAssistantPanel({ focus: false });
-            }, 0);
-            pendingProactiveEventId = data.event_id || '';
-            pendingProactiveEventToken = text(data.event_token || '');
-            pendingProactivePromptText = prompt;
-            proactiveShown = true;
-            emitAssistantEvent('proactive_prompt_shown', {
-                trigger_reason: data.trigger_reason || ''
-            }, {proactivePromptEventId: pendingProactiveEventId});
-            var state = proactiveState();
-            state.lastShownAt = Date.now();
-            state.promptCountThisSession = state.promptCountThisSession + 1;
-            state.pendingEventId = pendingProactiveEventId;
-            state.pendingEventToken = pendingProactiveEventToken;
-            state.pendingPromptText = pendingProactivePromptText;
-            saveProactiveState(state);
-            if (pendingProactiveEventToken && proactiveShownUrl) {
-                fetch(proactiveShownUrl, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
-                    body: JSON.stringify(withFrameAuth({
-                        widget_key: widgetKey,
-                        widget_token: widgetTokenFor('proactive-opening/shown'),
-                        visitor_id: getVisitorId(),
-                        event_token: pendingProactiveEventToken,
-                        page_context: proactivePageContext()
-                    }))
-                }).catch(function () {});
+            var current = tokenPageUrl(window.location.href, renderedPageUrl);
+            if (!current || current === renderedPageUrl) {
+                return;
             }
+            renderedPageUrl = current;
+            widgetTokens = {};
+            refreshWidgetTokens().catch(function () {});
         }
 
         function showFrameProactivePrompt(data) {
@@ -4331,91 +4665,68 @@
             rememberMessage(historyStorageKey, history, 'assistant', prompt);
         }
 
-        function requestProactiveOpening(kind) {
-            if (!canRequestProactiveOpening()) {
-                return;
+        function presenceMomentStatement(moment) {
+            return text(moment && (moment.statement || moment.text) || '').replace(/\s+/g, ' ').trim().slice(0, 260);
+        }
+
+        function addPresenceLearnMoreContext(statement) {
+            statement = text(statement || '').replace(/\s+/g, ' ').trim();
+            if (!statement) {
+                return null;
             }
 
-            var visitorId = getVisitorId();
-            var context = proactivePageContext();
-            var score = engagementScore(context);
-            var normalizedKind = kind || 'fallback_timer';
-
-            if (normalizedKind !== 'fallback_timer' && normalizedKind !== 'exit_intent' && normalizedKind !== 'fast_intent' && score < 50) {
-                return;
-            }
-            if (normalizedKind === 'exit_intent' && score < 35) {
-                return;
-            }
-
-            proactiveRequestInFlight = true;
-            var conversationToken = window.localStorage ? localStorage.getItem(conversationTokenKey) || '' : '';
-            emitAssistantEvent('proactive_prompt_requested', {
-                trigger_kind: normalizedKind,
-                trigger_score: score,
-                trigger_reason: triggerReason(normalizedKind, context)
-            }, {pageContext: context});
-
-            fetch(proactiveUrl, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(withFrameAuth({
-                    widget_key: widgetKey,
-                    widget_token: widgetTokenFor('proactive-opening'),
-                    visitor_id: visitorId,
-                    conversation_token: conversationToken,
-                    site_url: window.location.origin + '/',
-                    page_url: context.page_url,
-                    page_title: context.page_title,
-                    referrer: context.referrer,
-                    active_ms: context.active_ms,
-                    max_scroll_depth: context.max_scroll_depth,
-                    page_trail: context.page_trail,
-                    session_prompt_count: proactiveState().promptCountThisSession,
-                    trigger_kind: normalizedKind,
-                    trigger_reason: triggerReason(normalizedKind, context),
-                    trigger_score: score
-                }))
-            }).then(function (response) {
-                return response.ok ? response.json() : null;
-            }).then(function (data) {
-                proactiveRequestInFlight = false;
-                if (data && data.should_open) {
-                    showProactivePrompt(data);
-                }
-            }).catch(function () {}).finally(function () {
-                proactiveRequestInFlight = false;
+            messages.querySelectorAll('.bombyx-assistant__presence-context').forEach(function (node) {
+                node.remove();
             });
+
+            var panel = document.createElement('div');
+            panel.className = 'bombyx-assistant__presence-context';
+            panel.setAttribute('role', 'note');
+
+            var label = document.createElement('div');
+            label.className = 'bombyx-assistant__presence-context-label';
+            label.textContent = 'You asked about this';
+            panel.appendChild(label);
+
+            var copy = document.createElement('p');
+            copy.className = 'bombyx-assistant__presence-context-copy';
+            copy.textContent = statement;
+            panel.appendChild(copy);
+
+            messages.appendChild(panel);
+            scrollMessagesToBottom(messages);
+
+            return panel;
         }
 
-        function scheduleProactiveOpening(kind, delayMs) {
-            if (!canRequestProactiveOpening()) {
+        function submitPresenceLearnMore(moment, handoff) {
+            var statement = presenceMomentStatement(moment);
+            if (!statement || presenceLearnMoreSubmitting) {
                 return;
             }
-            proactiveTimers.push(window.setTimeout(function () {
-                requestProactiveOpening(kind);
-            }, Math.max(0, delayMs)));
-        }
 
-        function scheduleProactiveTriggers() {
-            var initialTrail = pageTrail();
-            var secondPage = initialTrail.length >= 1;
+            presenceLearnMoreSubmitting = true;
+            presenceLearnMoreContext = statement;
+            pendingPresenceMoment = moment || null;
+            parentPresenceHandoff = handoff || parentPresenceHandoff;
+            lastPresenceHandoffSignatureSent = '';
 
-            if (secondPage && (highIntentPage() || trailHasIntent(initialTrail))) {
-                scheduleProactiveOpening('page_journey', 4000);
-            } else if (secondPage) {
-                scheduleProactiveOpening('page_journey', 5000);
-            } else if (initialTrail.length > 0) {
-                scheduleProactiveOpening('return_visit', 6000);
-            }
+            addPresenceLearnMoreContext(statement);
+            input.value = 'Tell me more about this.';
+            resizeQuestionField(input);
+            updateSubmitVisibility();
 
-            scheduleProactiveOpening('fast_intent', 6500);
-
-            scheduleProactiveOpening('fallback_timer', proactiveDelaySeconds * 1000);
+            window.setTimeout(function () {
+                if (input.disabled) {
+                    presenceLearnMoreSubmitting = false;
+                    return;
+                }
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit();
+                } else {
+                    submit.click();
+                }
+            }, 0);
         }
 
         document.addEventListener('visibilitychange', function () {
@@ -4432,18 +4743,7 @@
 
         window.addEventListener('scroll', function () {
             updateScrollDepth();
-            if (maxScrollDepth >= 40 && currentActiveMs() >= 5000) {
-                requestProactiveOpening('scroll_depth');
-            }
         }, {passive: true});
-        document.addEventListener('mouseleave', function (event) {
-            if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
-                return;
-            }
-            if (event.clientY <= 0 && currentActiveMs() >= 5000) {
-                requestProactiveOpening('exit_intent');
-            }
-        });
         window.addEventListener('message', function (event) {
             if (!frameMode) {
                 return;
@@ -4476,24 +4776,74 @@
                 handleViewportModeChange({notifyParent: false});
             }
             if (data.type === 'bombyx:open') {
+                if (window.stopAssistantPresence) window.stopAssistantPresence('parent_open');
                 applyFramePageContext(data);
-                if (data.focus === true && programmaticInputFocusAllowed()) {
-                    maybeFocusInput(input);
-                }
+                openAssistantPanel({
+                    focus: data.focus === true && programmaticInputFocusAllowed(),
+                    openReason: 'launcher',
+                    suppressDefaultOpen: false
+                });
                 scrollMessagesToBottom(messages);
             }
             if (data.type === 'bombyx:proactive-opening') {
                 showFrameProactivePrompt(data);
+            }
+            if (data.type === 'bombyx:presence-handoff') {
+                pendingPresenceMoment = data.moment || null;
+                parentPresenceHandoff = data.handoff || null;
+                applyFramePageContext(data);
+                openAssistantPanel({focus: false, openReason: 'presence', suppressDefaultOpen: true});
+                submitPresenceLearnMore(pendingPresenceMoment, parentPresenceHandoff);
+            }
+            if (data.type === 'bombyx:visitor-message' || data.type === 'bombyx:presence-stop') {
+                if (window.stopAssistantPresence) window.stopAssistantPresence('parent_interaction');
             }
         });
         window.addEventListener('pagehide', pageTrail);
         window.addEventListener('pagehide', function () {
             revokeSentAttachmentPreviewUrls();
         });
-        scheduleProactiveTriggers();
+        window.addEventListener('bombyx:presence-pagechange', syncPageIdentity);
+        window.addEventListener('popstate', syncPageIdentity);
+        window.addEventListener('hashchange', syncPageIdentity);
+        if (window.BombyxAssistantPresence && typeof window.BombyxAssistantPresence.init === 'function') {
+            var defaultPresenceInsidePanel = displayMode === 'inline'
+                || frameMode
+                || (isBubbleMode(displayMode) && (
+                    isPanelOpen(panel)
+                    || assistantShouldReopen
+                    || (openByDefault && !defaultOpenSuppressed && !manuallyOpened && !visitorSentMessage)
+                ));
+            presenceRuntime = window.BombyxAssistantPresence.init({
+                root: defaultPresenceInsidePanel ? messages : root,
+                launcher: launcher,
+                widgetKey: widgetKey,
+                assistantTitle: assistantTitle,
+                avatarUrl: root.dataset.assistantAvatarUrl || '',
+                displayMode: defaultPresenceInsidePanel ? 'inline' : 'card',
+                bootstrapUrl: root.dataset.restPresenceBootstrap || '',
+                eventsUrl: root.dataset.restPresenceEvents || '',
+                frameAuthToken: frameAuthToken || '',
+                firstDelayMs: boundedNumber(root.dataset.presenceFirstDelayMs, 2000, 0, 300000),
+                tokenFor: widgetTokenFor,
+                visitorId: getVisitorId,
+                conversationToken: currentConversationToken,
+                pageUrl: function () { return frameMode && framePageContext.page_url ? framePageContext.page_url : renderedPageUrl; },
+                pageHistory: function () { return proactivePageContext().page_trail || []; },
+                onSelect: function (moment, handoff) {
+                    pendingPresenceMoment = moment || null;
+                    parentPresenceHandoff = handoff || parentPresenceHandoff;
+                    openAssistantPanel({focus: programmaticInputFocusAllowed(), openReason: 'presence', suppressDefaultOpen: true});
+                    submitPresenceLearnMore(pendingPresenceMoment, parentPresenceHandoff);
+                }
+            });
+        }
 
         form.addEventListener('submit', function (event) {
             event.preventDefault();
+            if (window.stopAssistantPresence) window.stopAssistantPresence('message_sent');
+            var retryingLastFailure = form.dataset.bombyxRetryingLastFailure === '1';
+            delete form.dataset.bombyxRetryingLastFailure;
             var question = input.value.trim();
             var hasAttachments = selectedAttachments.length > 0;
             if (!question && !hasAttachments) {
@@ -4566,6 +4916,27 @@
                     attachment_intent_count: attachmentIntentCount,
                     attachment_intent_bytes: attachmentIntentBytes
                 });
+                if (pendingPresenceMoment) {
+                    requestPayload.presence_moment_id = pendingPresenceMoment.id || null;
+                    requestPayload.presence_event_token = pendingPresenceMoment.event_token || '';
+                }
+                if (parentPresenceHandoff || (presenceRuntime && typeof presenceRuntime.handoff === 'function')) {
+                    var presenceHandoff = parentPresenceHandoff || presenceRuntime.handoff();
+                    var presenceSelectedToken = presenceHandoff.selected_event_token || (pendingPresenceMoment ? pendingPresenceMoment.event_token : '');
+                    var presenceShownTokens = (presenceHandoff.shown_event_tokens || []).slice(-8);
+                    var presenceHandoffSignature = [
+                        presenceHandoff.session_id || '',
+                        presenceSelectedToken || '',
+                        presenceShownTokens.join(',')
+                    ].join('|');
+                    if ((pendingPresenceMoment || presenceHandoffSignature !== lastPresenceHandoffSignatureSent)
+                        && (presenceHandoff.session_id || presenceSelectedToken || presenceShownTokens.length)) {
+                        requestPayload.presence_session_id = presenceHandoff.session_id || '';
+                        requestPayload.presence_shown_event_tokens = presenceShownTokens;
+                        requestPayload.presence_selected_event_token = presenceSelectedToken || '';
+                        lastPresenceHandoffSignatureSent = presenceHandoffSignature;
+                    }
+                }
 
                 if (outgoingAttachments.length > 0) {
                     var body = new FormData();
@@ -4599,16 +4970,23 @@
                     return {};
                 }).then(function (data) {
                     data.__status = response.status;
+                    if (data.__status >= 400) {
+                        var responseError = new Error(publicAssistantFailureMessage());
+                        responseError.publicFailure = true;
+                        responseError.status = data.__status;
+                        responseError.data = data;
+                        throw responseError;
+                    }
                     return data;
                 });
             }).then(function (data) {
                 if (data.visitor_id && window.localStorage) {
                     localStorage.setItem(visitorStorageKey, data.visitor_id);
                 }
+                pendingPresenceMoment = null;
                 if (data.conversation_token && window.localStorage) {
                     localStorage.setItem(conversationTokenKey, data.conversation_token);
                 }
-
                 removeWorkingBubble(working);
 
                 if (data.__status === 429) {
@@ -4621,6 +4999,9 @@
                     messages.textContent = '';
                     clearFeedbackCaptureActive();
                     addBubble(messages, welcomeMessage, 'assistant');
+                    if (presenceLearnMoreContext) {
+                        addPresenceLearnMoreContext(presenceLearnMoreContext);
+                    }
                     if (proactivePromptText) {
                         addBubble(messages, proactivePromptText, 'assistant');
                         rememberMessage(historyStorageKey, history, 'assistant', proactivePromptText);
@@ -4641,9 +5022,38 @@
                     }
                 }
 
-                var answer = text(data.answer || data.message || 'I could not complete a reliable answer just now. Please try again, or ask the question another way.');
-                if (isUnsafeInternalAnswer(answer)) {
-                    answer = 'I could not complete a reliable answer just now. Please try again, or ask the question another way.';
+                var retryLastRequest = function () {
+                    form.dataset.bombyxRetryingLastFailure = '1';
+                    input.value = question;
+                    resizeQuestionField(input);
+                    updateSubmitVisibility();
+                    if (typeof form.requestSubmit === 'function') {
+                        form.requestSubmit();
+                    } else {
+                        submit.click();
+                    }
+                };
+
+                if (data.outcome === 'system_status') {
+                    var status = data.system_status && typeof data.system_status === 'object'
+                        ? data.system_status
+                        : {code: 'ai_temporarily_unavailable', retryable: true};
+                    var retryAllowed = status.retryable !== false
+                        && !retryingLastFailure
+                        && question !== ''
+                        && attachmentIntentCount === 0;
+                    var retryAfterMs = Number(status.retry_after_ms || 0);
+                    if (retryAfterMs > 0) {
+                        retryAfter = Math.ceil(retryAfterMs / 1000);
+                    }
+                    addSystemStatus(messages, status, retryAllowed ? retryLastRequest : null);
+
+                    return;
+                }
+
+                var answer = text(data.assistant_message || data.answer || data.message || '');
+                if (!answer) {
+                    throw new Error('The assistant response did not include a reviewed message.');
                 }
                 var suppressLeadOnlyAnswer = isLeadCaptureOnlyAnswer(answer, data.lead_capture);
                 if (!suppressLeadOnlyAnswer) {
@@ -4696,16 +5106,34 @@
                     state.pendingPromptText = '';
                     saveProactiveState(state);
                 }
-            }).catch(function () {
+            }).catch(function (error) {
                 removeWorkingBubble(working);
                 if (attachmentIntentCount > 0) {
                     setBubbleAttachmentStatus(userBubble, 'error');
                 }
-                var unavailable = 'I could not complete a reliable answer just now. Please try again, or ask the question another way.';
-                addBubble(messages, unavailable, 'assistant');
-                rememberMessage(historyStorageKey, history, 'assistant', unavailable);
+                var failureStatus = publicFailureStatus(error);
+                if (failureStatus) {
+                    addSystemStatus(messages, failureStatus, null);
+                    return;
+                }
+                var retryAllowed = !retryingLastFailure && question !== '' && attachmentIntentCount === 0;
+                addSystemStatus(messages, {
+                    code: 'ai_temporarily_unavailable',
+                    retryable: retryAllowed
+                }, retryAllowed ? function () {
+                    form.dataset.bombyxRetryingLastFailure = '1';
+                    input.value = question;
+                    resizeQuestionField(input);
+                    updateSubmitVisibility();
+                    if (typeof form.requestSubmit === 'function') {
+                        form.requestSubmit();
+                    } else {
+                        submit.click();
+                    }
+                } : null);
             }).finally(function () {
                 removeWorkingBubble(working);
+                presenceLearnMoreSubmitting = false;
                 var enableInput = function () {
                     if (isLeadCaptureActive()) {
                         return;
@@ -4726,6 +5154,9 @@
         });
 
         input.addEventListener('input', function () {
+            if (window.stopAssistantPresence) window.stopAssistantPresence('typing');
+        });
+        input.addEventListener('input', function () {
             resizeQuestionField(input);
             updateSubmitVisibility();
         });
@@ -4737,7 +5168,7 @@
                 }, 0);
             });
         });
-        input.addEventListener('focus', scheduleAssistantViewportSync);
+        input.addEventListener('focus', scheduleFocusedComposerViewportSync);
         input.addEventListener('blur', function () {
             updateSubmitVisibility();
             window.setTimeout(syncAssistantViewportHeight, 120);
@@ -4778,6 +5209,7 @@
         });
         form.addEventListener('drop', function (event) {
             event.preventDefault();
+            if (window.stopAssistantPresence) window.stopAssistantPresence('attachment_interaction');
             form.classList.remove('bombyx-assistant__form--dragover');
             addAttachmentFiles(Array.from(event.dataTransfer && event.dataTransfer.files ? event.dataTransfer.files : []));
         });
@@ -4796,6 +5228,42 @@
 
         if (assistantShouldReopen && launcher && isBubbleMode(displayMode) && !isPanelOpen(panel)) {
             openAssistantPanel({focus: false});
+        } else if (openByDefault && launcher && isBubbleMode(displayMode) && !isPanelOpen(panel) && !defaultOpenSuppressed && !manuallyOpened && !visitorSentMessage) {
+            openAssistantPanel({focus: false, openReason: 'default_open', suppressDefaultOpen: false});
+        }
+
+        if (statusUrl && window.fetch) {
+            window.fetch(statusUrl + frameStatusQuery(), {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: {'Accept': 'application/json'}
+            }).then(function (response) {
+                return response.ok ? response.json() : null;
+            }).then(function (status) {
+                if (status && presenceRuntime && typeof presenceRuntime.configure === 'function' && status.assistant_presence) {
+                    presenceRuntime.configure({
+                        firstDelayMs: boundedNumber(status.assistant_presence.first_delay_seconds, 300, 0, 300) * 1000
+                    });
+                }
+
+                if (!status || typeof status.property_public === 'undefined') {
+                    return;
+                }
+
+                var currentPropertyPublic = !!status.property_public;
+                var reloadKey = 'bombyx_property_mode_reload_' + widgetKey;
+                if (currentPropertyPublic !== propertyPublic && window.sessionStorage) {
+                    if (sessionStorage.getItem(reloadKey) !== (currentPropertyPublic ? '1' : '0')) {
+                        sessionStorage.setItem(reloadKey, currentPropertyPublic ? '1' : '0');
+                        window.location.reload();
+                    }
+                    return;
+                }
+
+                if (window.sessionStorage) {
+                    sessionStorage.removeItem(reloadKey);
+                }
+            }).catch(function () {});
         }
 
         finishInitialRender(root);
