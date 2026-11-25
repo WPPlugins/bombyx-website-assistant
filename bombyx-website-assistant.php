@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.194
+ * Version: 1.0.198
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,7 +18,7 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.194';
+    private const VERSION = '1.0.198';
 
     private const SETTINGS_SCHEMA_VERSION = 11;
 
@@ -2093,9 +2093,7 @@ final class Bombyx_Website_Assistant
             'conversation_token' => sanitize_text_field((string) $request->get_param('conversation_token')),
             'site_url' => home_url('/'),
             'page_url' => $this->sanitize_context_url((string) $request->get_param('page_url')),
-            'proactive_prompt_event_id' => absint($request->get_param('proactive_prompt_event_id')),
             'proactive_prompt_event_token' => sanitize_text_field((string) $request->get_param('proactive_prompt_event_token')),
-            'presence_moment_id' => absint($request->get_param('presence_moment_id')),
             'presence_event_token' => sanitize_text_field((string) $request->get_param('presence_event_token')),
             'presence_session_id' => sanitize_text_field((string) $request->get_param('presence_session_id')),
             'presence_shown_event_tokens' => array_slice(array_values(array_filter(array_map('sanitize_text_field', (array) $request->get_param('presence_shown_event_tokens')))), -8),
@@ -2105,6 +2103,14 @@ final class Bombyx_Website_Assistant
             'attachment_intent_bytes' => $attachment_intent_bytes,
             'share_with_organization' => $this->truthy_request_value($request->get_param('share_with_organization')),
         ];
+        $proactive_prompt_event_id = absint($request->get_param('proactive_prompt_event_id'));
+        if ($proactive_prompt_event_id > 0) {
+            $payload['proactive_prompt_event_id'] = $proactive_prompt_event_id;
+        }
+        $presence_moment_id = absint($request->get_param('presence_moment_id'));
+        if ($presence_moment_id > 0) {
+            $payload['presence_moment_id'] = $presence_moment_id;
+        }
 
         if ($payload['question'] === '' && $attachments !== []) {
             $payload['question'] = __('Please help with the attached image.', 'bombyx-website-assistant');
@@ -2183,14 +2189,16 @@ final class Bombyx_Website_Assistant
             return $verified;
         }
 
-        if ($this->rate_limited('dictation:'.$key, 20, MINUTE_IN_SECONDS)) {
+        $protocol = (string) $request->get_param('dictation_protocol');
+        $status_only = $protocol === '2' && $request->get_param('dictation_action') === 'status';
+        if ($this->rate_limited(($protocol === '2' ? 'dictation-recovery:' : 'dictation:').$key, $protocol === '2' ? 120 : 20, MINUTE_IN_SECONDS)) {
             return new WP_Error('bombyx_rate_limited', __('Please wait a moment before using dictation again.', 'bombyx-website-assistant'), ['status' => 429, 'retryable' => false]);
         }
 
         $files = $request->get_file_params();
         $audio = isset($files['audio']) && is_array($files['audio']) ? $files['audio'] : null;
 
-        if (! $audio || empty($audio['tmp_name']) || ! is_uploaded_file($audio['tmp_name'])) {
+        if (! $status_only && (! $audio || empty($audio['tmp_name']) || ! is_uploaded_file($audio['tmp_name']))) {
             return new WP_Error('bombyx_invalid_audio', __('A recorded audio file is required.', 'bombyx-website-assistant'), ['status' => 400, 'retryable' => false]);
         }
 
@@ -2198,13 +2206,14 @@ final class Bombyx_Website_Assistant
             return new WP_Error('bombyx_audio_too_large', __('That recording is too long. Please try a shorter dictation.', 'bombyx-website-assistant'), ['status' => 413, 'retryable' => false]);
         }
 
-        $duration = max(1, min(60, absint($request->get_param('duration_seconds'))));
+        $duration = $status_only ? '' : (string) max(1, min(60, absint($request->get_param('duration_seconds'))));
         $visitor_id = sanitize_text_field((string) $request->get_param('visitor_id'));
         $page_url = $this->sanitize_context_url((string) $request->get_param('page_url'));
         $site_url = home_url('/');
-        $file_hash = hash_file('sha256', (string) $audio['tmp_name']);
+        $file_hash = $status_only ? '' : hash_file('sha256', (string) $audio['tmp_name']);
+        if ($status_only) { $audio = []; }
 
-        return $this->proxy_multipart_dictation($key, [
+        $fields = [
             'widget_key' => $key,
             'widget_token' => sanitize_text_field((string) $request->get_param('widget_token')),
             'visitor_id' => $visitor_id,
@@ -2213,7 +2222,18 @@ final class Bombyx_Website_Assistant
             'site_url' => $site_url,
             'page_url' => $page_url,
             '_bombyx_file_sha256' => $file_hash,
-        ], $audio);
+        ];
+        if ($protocol === '2') {
+            $fields['dictation_protocol'] = '2';
+            $fields['request_id'] = (string) $request->get_param('request_id');
+            $fields['recovery_key'] = (string) $request->get_param('recovery_key');
+            $fields['dictation_action'] = (string) $request->get_param('dictation_action');
+            if (! preg_match('/\A[a-f0-9]{64}\z/D', $fields['recovery_key']) || ! preg_match('/\A[0-9a-fA-F-]{36}\z/D', $fields['request_id']) || ! in_array($fields['dictation_action'], ['status', 'transcribe'], true)) {
+                return new WP_Error('bombyx_invalid_dictation', __('Please make another recording.', 'bombyx-website-assistant'), ['status' => 422, 'retryable' => false]);
+            }
+            if ($status_only) { unset($fields['duration_seconds']); }
+        }
+        return $this->proxy_multipart_dictation($key, $fields, $audio);
     }
 
     public function rest_proactive_opening(WP_REST_Request $request)
@@ -2709,6 +2729,8 @@ final class Bombyx_Website_Assistant
 
     private function enqueue_frontend_assets(): void
     {
+        wp_enqueue_style('bombyx-dictation', plugins_url('assets/dictation.css', __FILE__), [], $this->frontend_asset_version('assets/dictation.css'));
+        wp_enqueue_script('bombyx-dictation', plugins_url('assets/dictation-core.js', __FILE__), [], $this->frontend_asset_version('assets/dictation-core.js'), true);
         wp_enqueue_style(
             'bombyx-website-assistant',
             plugins_url('assets/frontend.css', __FILE__),
@@ -2722,7 +2744,7 @@ final class Bombyx_Website_Assistant
         wp_enqueue_script(
             'bombyx-website-assistant',
             plugins_url('assets/frontend.js', __FILE__),
-            ['bombyx-website-assistant-presence'],
+            ['bombyx-website-assistant-presence', 'bombyx-dictation'],
             $this->frontend_asset_version('assets/frontend.js'),
             true
         );
@@ -2796,8 +2818,12 @@ final class Bombyx_Website_Assistant
             (string) $fields['site_url'],
             (string) $fields['page_url'],
             (string) $fields['visitor_id'],
-            (string) $fields['duration_seconds'],
-            (string) $fields['_bombyx_file_sha256']
+            (string) ($fields['duration_seconds'] ?? ''),
+            (string) $fields['_bombyx_file_sha256'],
+            (string) ($fields['dictation_protocol'] ?? ''),
+            (string) ($fields['request_id'] ?? ''),
+            (string) ($fields['recovery_key'] ?? ''),
+            (string) ($fields['dictation_action'] ?? '')
         );
 
         $status = 0;
@@ -2939,16 +2965,17 @@ final class Bombyx_Website_Assistant
         string $page_url,
         string $visitor_id,
         string $duration_seconds,
-        string $file_sha256
+        string $file_sha256,
+        string $protocol = '',
+        string $request_id = '',
+        string $recovery_key = '',
+        string $action = ''
     ): string {
-        return implode("\n", [
-            'multipart-dictation-v1',
-            $site_url,
-            $page_url,
-            $visitor_id,
-            $duration_seconds,
-            strtolower($file_sha256),
-        ]);
+        $fields = [$protocol === '2' ? 'multipart-dictation-v2' : 'multipart-dictation-v1', $site_url, $page_url, $visitor_id, $duration_seconds, strtolower($file_sha256)];
+        if ($protocol === '2') {
+            array_push($fields, $protocol, $request_id, $recovery_key, $action);
+        }
+        return implode("\n", $fields);
     }
 
     private function message_signature_body(
@@ -2985,6 +3012,10 @@ final class Bombyx_Website_Assistant
             $body .= '--'.$boundary.$eol;
             $body .= 'Content-Disposition: form-data; name="'.str_replace('"', '', (string) $name).'"'.$eol.$eol;
             $body .= (string) $value.$eol;
+        }
+
+        if ($audio === []) {
+            return $body.'--'.$boundary.'--'.$eol;
         }
 
         $filename = sanitize_file_name((string) ($audio['name'] ?? 'dictation.webm')) ?: 'dictation.webm';

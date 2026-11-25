@@ -2,9 +2,9 @@
 Contributors: nhtahoe
 Tags: assistant, chat, ai, support, leads
 Requires at least: 6.6
-Tested up to: 7.0
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.194
+Stable tag: 1.0.198
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -23,6 +23,7 @@ External service disclosure:
 * This plugin connects to the Bombyx Labs service at https://bombyxlabs.com.
 * A Bombyx Labs account and configured website assistant are required.
 * Visitor questions, the sanitized current page URL, the site URL, short-lived rendered page tokens, and a pseudonymous visitor/session identifier are sent to Bombyx Labs so the assistant can answer and report first-party assistant usage to the organization owner. Rendered page tokens are scoped by widget key, action, sanitized page URL, expiration, and per-action use limits; the site scan/proxy signing secret is never rendered in public markup.
+* If a visitor uses the microphone, the recording is sent to Bombyx Labs to turn it into text. Unfinished recordings and drafts can stay in that browser for up to 24 hours so the visitor can resume or discard them. If a visitor sends a photo, the photo is sent to Bombyx Labs with the message.
 * The plugin sends privacy-safe assistant analytics events for impressions, opens, closes, active visible time, source-link clicks, feedback, lead-card lifecycle, dictation lifecycle, attachment use, and Assistant Presence lifecycle. These analytics events do not include visitor message text, lead field values, query strings, fragments, private page paths, private page content, passwords, tokens, payment details, or customer email/phone values.
 * Assistant Presence may send a sanitized page URL, redacted page title, sanitized referrer, and a bounded same-site page trail to select a previously compiled Assistant Moment. Selection and display make no live AI request. Presence works in the site-wide bubble and inline block embeds, stores no unsolicited Moment in chat history, and stops for the browser session when the visitor begins interacting.
 * When an administrator starts a page scan, readable public WordPress page and post content and related URLs/titles are made available to Bombyx Labs so the assistant can use them as training material.
@@ -77,6 +78,25 @@ Yes. The plugin requires a configured Bombyx Labs website assistant and widget k
 By default, only on frontend pages where the block or shortcode is rendered and the plugin is enabled. Site owners can also enable a site-wide floating bubble from Settings > Bombyx Assistant.
 
 == Changelog ==
+
+= 1.0.198 =
+
+* Tested with WordPress 7.2.
+
+= 1.0.197 =
+* Keep the microphone beside the plus button inside the message box across assistant chats.
+* Use the same photo controls in property chats.
+
+
+= 1.0.196 =
+
+* Uses shared Bombyx dictation controls with visible recording, preparation, transcription and retry messages.
+* Keeps unfinished recordings and text on this browser for up to 24 hours, with resume and discard. New chat and shared-device clearing remove them earlier.
+* Recovers interrupted uploads using a private recording key, with up to three paid transcription attempts.
+
+= 1.0.195 =
+
+* Prevents optional Assistant Presence request fields from being sent as zero values on ordinary assistant messages.
 
 = 1.0.194 =
 
