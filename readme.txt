@@ -4,7 +4,7 @@ Tags: assistant, chat, ai, support, leads
 Requires at least: 6.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.198
+Stable tag: 1.0.200
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -21,6 +21,7 @@ Support: https://bombyxlabs.com/contact
 External service disclosure:
 
 * This plugin connects to the Bombyx Labs service at https://bombyxlabs.com.
+* A visitor's typed question, and the page it was asked on, is sent from their browser to Bombyx Labs, or through your WordPress site if the browser cannot reach Bombyx Labs.
 * A Bombyx Labs account and configured website assistant are required.
 * Visitor questions, the sanitized current page URL, the site URL, short-lived rendered page tokens, and a pseudonymous visitor/session identifier are sent to Bombyx Labs so the assistant can answer and report first-party assistant usage to the organization owner. Rendered page tokens are scoped by widget key, action, sanitized page URL, expiration, and per-action use limits; the site scan/proxy signing secret is never rendered in public markup.
 * If a visitor uses the microphone, the recording is sent to Bombyx Labs to turn it into text. Unfinished recordings and drafts can stay in that browser for up to 24 hours so the visitor can resume or discard them. If a visitor sends a photo, the photo is sent to Bombyx Labs with the message.
@@ -67,7 +68,7 @@ Set inline size overrides with positive pixel values:
 
 = Does this load remote JavaScript? =
 
-No. The assistant UI JavaScript and CSS are bundled with this plugin. Visitor messages are sent through a WordPress REST endpoint to the Bombyx Labs API.
+No. The assistant UI JavaScript and CSS are bundled with this plugin. Typed questions go from the visitor's browser to the Bombyx Labs API, or through a WordPress REST endpoint if that direct route is unavailable. Photos go through WordPress.
 
 = Do I need a Bombyx Labs account? =
 
@@ -78,6 +79,18 @@ Yes. The plugin requires a configured Bombyx Labs website assistant and widget k
 By default, only on frontend pages where the block or shortcode is rendered and the plugin is enabled. Site owners can also enable a site-wide floating bubble from Settings > Bombyx Assistant.
 
 == Changelog ==
+
+= 1.0.200 =
+
+* When the assistant cannot answer because the AI service is unavailable, it now offers the contact form.
+* Choosing to try again closes that form and sends the question.
+
+= 1.0.199 =
+
+* Answers appear as they are written. A typed question now goes from the visitor's browser straight to Bombyx Labs, and uses WordPress only if that route is unavailable. Photos still go through WordPress.
+* Page changes made just after publishing now reach the assistant.
+* A published page that no longer has readable text, such as one now behind a password, is removed from the assistant.
+* Re-saving a page without changing it no longer makes it look new.
 
 = 1.0.198 =
 

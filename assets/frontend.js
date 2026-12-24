@@ -2087,6 +2087,8 @@
         var widgetTokens = parseWidgetTokens(root.dataset.widgetTokens || '{}');
         var renderedPageUrl = tokenPageUrl(root.dataset.pageUrl || '', window.location.href);
         var messageUrl = root.dataset.restMessage || '';
+        // Lets a text question skip WordPress and go straight to Bombyx.
+        var directMessageUrl = root.dataset.directMessage || '';
         var dictationUrl = root.dataset.restDictation || '';
         var leadUrl = root.dataset.restLead || '';
         var leadDismissUrl = root.dataset.restLeadDismiss || '';
@@ -4454,7 +4456,18 @@
                 }, {pageContext: pageContext});
             }
 
-            refreshWidgetTokens().then(function () {
+            var stream = window.BombyxAssistantStream;
+            // Photos still go through WordPress, which vouches for the upload.
+            // Property answers stay on WordPress: a fallback there could answer twice.
+            var sendDirect = directMessageUrl !== '' && !!stream && outgoingAttachments.length === 0
+                && root.dataset.propertyPublic !== '1';
+            var tokensReady = refreshWidgetTokens();
+            if (sendDirect) {
+                // Later actions still need fresh tokens, but the question need not wait for them.
+                tokensReady.catch(function () {});
+            }
+
+            (sendDirect ? Promise.resolve() : tokensReady).then(function () {
                 var requestPayload = withFrameAuth({
                     widget_key: widgetKey,
                     widget_token: widgetTokenFor('message'),
@@ -4490,33 +4503,69 @@
                     }
                 }
 
-                if (outgoingAttachments.length > 0) {
-                    var body = new FormData();
-                    appendPayload(body, requestPayload);
-                    outgoingAttachments.forEach(function (item) {
-                        var file = item.file;
-                        body.append('attachments[]', file, text(file.name || 'image'));
-                    });
+                if (stream) {
+                    requestPayload.client_message_id = stream.messageId(root, questionForRequest, outgoingAttachments.length > 0);
+                }
+                var accept = stream ? 'application/json, text/event-stream' : 'application/json';
+
+                function postToSite() {
+                    if (outgoingAttachments.length > 0) {
+                        var body = new FormData();
+                        appendPayload(body, requestPayload);
+                        outgoingAttachments.forEach(function (item) {
+                            var file = item.file;
+                            body.append('attachments[]', file, text(file.name || 'image'));
+                        });
+
+                        return fetch(messageUrl, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                'Accept': accept
+                            },
+                            body: body
+                        });
+                    }
 
                     return fetch(messageUrl, {
                         method: 'POST',
                         credentials: 'same-origin',
                         headers: {
-                            'Accept': 'application/json'
+                            'Accept': accept,
+                            'Content-Type': 'application/json'
                         },
-                        body: body
+                        body: JSON.stringify(requestPayload)
                     });
                 }
 
-                return fetch(messageUrl, {
+                if (!sendDirect) {
+                    return postToSite();
+                }
+
+                // A form post needs no preflight request. Cookies stay out of it.
+                var directBody = new FormData();
+                appendPayload(directBody, requestPayload);
+                directBody.delete('widget_token');
+
+                return fetch(directMessageUrl, {
                     method: 'POST',
-                    credentials: 'same-origin',
+                    credentials: 'omit',
                     headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/json'
+                        'Accept': accept
                     },
-                    body: JSON.stringify(requestPayload)
+                    body: directBody
+                }).catch(function () {
+                    // Blocked or unreachable: use WordPress. The message id stops a second answer.
+                    directMessageUrl = '';
+
+                    return refreshWidgetTokens().then(function () {
+                        requestPayload.widget_token = widgetTokenFor('message');
+
+                        return postToSite();
+                    });
                 });
+            }).then(function (response) {
+                return stream ? stream.read(root, response) : response;
             }).then(function (response) {
                 return response.json().catch(function () {
                     return {};
@@ -4577,6 +4626,8 @@
                 }
 
                 var retryLastRequest = function () {
+                    // The contact form locks the composer, so close it before sending again.
+                    removeActiveLeadCard({focusInput: false});
                     form.dataset.bombyxRetryingLastFailure = '1';
                     input.value = question;
                     resizeQuestionField(input);
@@ -4601,6 +4652,7 @@
                         retryAfter = Math.ceil(retryAfterMs / 1000);
                     }
                     addSystemStatus(messages, status, retryAllowed ? retryLastRequest : null);
+                    renderLeadCard(data.lead_capture);
 
                     return;
                 }
@@ -4641,6 +4693,10 @@
                         }
                     };
                     addBubble(messages, answer, 'assistant', answerMeta);
+                    if (sendDirect) {
+                        // The answer can arrive before the refreshed tokens do; feedback reads this when clicked.
+                        tokensReady.then(function () { answerMeta.widgetToken = widgetTokenFor('feedback'); }, function () {});
+                    }
                     rememberMessage(historyStorageKey, history, 'assistant', answer, answerMeta);
                     emitAssistantEvent('answer_shown', {
                         source_count: Array.isArray(data.source_links) ? data.source_links.length : 0

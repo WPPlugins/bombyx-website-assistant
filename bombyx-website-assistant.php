@@ -3,7 +3,7 @@
  * Plugin Name: Bombyx Website Assistant
  * Plugin URI: https://bombyxlabs.com/what-we-do/wordpress-assistant/
  * Description: Add a trained Bombyx Labs assistant to your WordPress site so visitors can get answers on any page.
- * Version: 1.0.198
+ * Version: 1.0.200
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Author: Bombyx Labs
@@ -18,9 +18,12 @@ if (! defined('ABSPATH')) {
 
 final class Bombyx_Website_Assistant
 {
-    private const VERSION = '1.0.198';
+    private const VERSION = '1.0.200';
 
     private const SETTINGS_SCHEMA_VERSION = 11;
+
+    /** Posts whose publish or unpublish notice already went out during this request. */
+    private array $status_events_sent = [];
 
     private const OPTION = 'bombyx_website_assistant_settings';
 
@@ -1104,7 +1107,7 @@ final class Bombyx_Website_Assistant
             return;
         }
 
-        if (get_transient('bombyx_source_status_event_'.$post_id)) {
+        if (isset($this->status_events_sent[$post_id])) {
             return;
         }
 
@@ -1122,14 +1125,14 @@ final class Bombyx_Website_Assistant
         }
 
         if ($new_status === 'publish') {
-            set_transient('bombyx_source_status_event_'.$post->ID, '1', 90);
+            $this->status_events_sent[$post->ID] = true;
             $this->send_source_event_for_post($post, $old_status === 'publish' ? 'updated' : 'published');
 
             return;
         }
 
         if ($old_status === 'publish') {
-            set_transient('bombyx_source_status_event_'.$post->ID, '1', 90);
+            $this->status_events_sent[$post->ID] = true;
             $this->send_source_event_for_post($post, 'unpublished');
         }
     }
@@ -2112,6 +2115,12 @@ final class Bombyx_Website_Assistant
             $payload['presence_moment_id'] = $presence_moment_id;
         }
 
+        // Lets Bombyx recognize a question it already accepted over the direct route.
+        $client_message_id = sanitize_text_field((string) $request->get_param('client_message_id'));
+        if (wp_is_uuid($client_message_id)) {
+            $payload['client_message_id'] = $client_message_id;
+        }
+
         if ($payload['question'] === '' && $attachments !== []) {
             $payload['question'] = __('Please help with the attached image.', 'bombyx-website-assistant');
         }
@@ -2671,7 +2680,7 @@ final class Bombyx_Website_Assistant
         $render_tokens = $this->create_rendered_widget_tokens($key, $render_page_url);
 
         return sprintf(
-            '<div class="bombyx-assistant bombyx-assistant--%1$s bombyx-assistant--initializing" data-widget-key="%2$s" data-rest-status="%3$s" data-rest-message="%4$s" data-rest-feedback="%5$s" data-accent-color="%6$s" data-accent-text-color="%7$s" data-background-color="%8$s" data-text-color="%9$s" data-corner-style="%10$s" data-show-feedback="%11$s" data-page-url="%12$s" data-display-mode="%1$s" data-launcher-label="%13$s" data-assistant-title="%14$s" data-welcome-message="%15$s" data-question-placeholder="%16$s" data-launcher-font-size="%17$s" data-launcher-padding-y="%18$s" data-launcher-padding-x="%19$s" data-inline-max-width="%20$s" data-inline-align="%21$s" data-inline-padding="%22$s" data-inline-min-height="%23$s" data-rest-proactive="%24$s" data-proactive-enabled="%25$s" data-proactive-delay-seconds="%26$s" data-proactive-cooldown-hours="%27$s" data-proactive-max-prompts-per-session="%28$s" data-proactive-use-page-history="%29$s" data-proactive-excluded-paths="%30$s" data-proactive-prompt-style="%31$s" data-rest-proactive-shown="%32$s" data-rest-proactive-dismissed="%33$s" data-window-size="%34$s" data-window-mode="%34$s" data-allow-expand="%35$s" data-mobile-mode="%36$s" data-open-by-default="%48$s" data-property-public="%49$s" data-widget-tokens="%38$s" data-rest-tokens="%39$s" data-rest-lead="%40$s" data-rest-lead-dismiss="%41$s" data-rest-dictation="%42$s" data-shared-device-mode="%43$s" data-rest-events="%44$s" data-assistant-avatar="%45$s" data-assistant-avatar-url="%46$s" data-assistant-avatar-alt="%47$s" data-rest-presence-bootstrap="%50$s" data-rest-presence-events="%51$s" data-presence-first-delay-ms="%52$s"><noscript>%37$s</noscript></div>',
+            '<div class="bombyx-assistant bombyx-assistant--%1$s bombyx-assistant--initializing" data-widget-key="%2$s" data-rest-status="%3$s" data-rest-message="%4$s" data-rest-feedback="%5$s" data-accent-color="%6$s" data-accent-text-color="%7$s" data-background-color="%8$s" data-text-color="%9$s" data-corner-style="%10$s" data-show-feedback="%11$s" data-page-url="%12$s" data-display-mode="%1$s" data-launcher-label="%13$s" data-assistant-title="%14$s" data-welcome-message="%15$s" data-question-placeholder="%16$s" data-launcher-font-size="%17$s" data-launcher-padding-y="%18$s" data-launcher-padding-x="%19$s" data-inline-max-width="%20$s" data-inline-align="%21$s" data-inline-padding="%22$s" data-inline-min-height="%23$s" data-rest-proactive="%24$s" data-proactive-enabled="%25$s" data-proactive-delay-seconds="%26$s" data-proactive-cooldown-hours="%27$s" data-proactive-max-prompts-per-session="%28$s" data-proactive-use-page-history="%29$s" data-proactive-excluded-paths="%30$s" data-proactive-prompt-style="%31$s" data-rest-proactive-shown="%32$s" data-rest-proactive-dismissed="%33$s" data-window-size="%34$s" data-window-mode="%34$s" data-allow-expand="%35$s" data-mobile-mode="%36$s" data-open-by-default="%48$s" data-property-public="%49$s" data-widget-tokens="%38$s" data-rest-tokens="%39$s" data-rest-lead="%40$s" data-rest-lead-dismiss="%41$s" data-rest-dictation="%42$s" data-shared-device-mode="%43$s" data-rest-events="%44$s" data-assistant-avatar="%45$s" data-assistant-avatar-url="%46$s" data-assistant-avatar-alt="%47$s" data-rest-presence-bootstrap="%50$s" data-rest-presence-events="%51$s" data-presence-first-delay-ms="%52$s" data-direct-message="%53$s"><noscript>%37$s</noscript></div>',
             esc_attr($display),
             esc_attr($key),
             esc_url(rest_url(self::REST_NAMESPACE.'/status')),
@@ -2723,7 +2732,8 @@ final class Bombyx_Website_Assistant
             esc_attr(($settings['property_public'] ?? '0') === '1' ? '1' : '0'),
             esc_url(rest_url(self::REST_NAMESPACE.'/presence/bootstrap')),
             esc_url(rest_url(self::REST_NAMESPACE.'/presence/events')),
-            '300000'
+            '300000',
+            esc_url(self::API_BASE.rawurlencode($key).'/message')
         );
     }
 
@@ -2741,10 +2751,12 @@ final class Bombyx_Website_Assistant
         wp_enqueue_style('bombyx-website-assistant-presence', plugins_url('assets/presence.css', __FILE__), ['bombyx-website-assistant'], $this->frontend_asset_version('assets/presence.css'));
         wp_enqueue_script('bombyx-website-assistant-presence', plugins_url('assets/presence.js', __FILE__), [], $this->frontend_asset_version('assets/presence.js'), true);
 
+        wp_enqueue_script('bombyx-website-assistant-stream', plugins_url('assets/widget-stream.js', __FILE__), [], $this->frontend_asset_version('assets/widget-stream.js'), true);
+
         wp_enqueue_script(
             'bombyx-website-assistant',
             plugins_url('assets/frontend.js', __FILE__),
-            ['bombyx-website-assistant-presence', 'bombyx-dictation'],
+            ['bombyx-website-assistant-presence', 'bombyx-dictation', 'bombyx-website-assistant-stream'],
             $this->frontend_asset_version('assets/frontend.js'),
             true
         );
@@ -3587,7 +3599,8 @@ final class Bombyx_Website_Assistant
             'headings' => $this->site_scan_headings($scan_dom),
             'links' => $this->site_scan_links($scan_dom),
             'tables' => $this->site_scan_tables($scan_dom),
-            'content_hash' => hash('sha256', implode("\n", [$url, $post->post_type, $modified, $text, wp_strip_all_tags($rendered_content, true)])),
+            // Left out: the modified time. Scheduled imports re-save unchanged posts.
+            'content_hash' => hash('sha256', implode("\n", [$url, $post->post_type, (string) $post->post_content, $text, wp_strip_all_tags($rendered_content, true)])),
             'eligible' => true,
         ];
 
@@ -3746,8 +3759,10 @@ final class Bombyx_Website_Assistant
             'content_hash' => (string) ($item['content_hash'] ?? ''),
         ];
 
+        // A published page that visitors can no longer read, such as one now behind a
+        // password, must leave the assistant's answers.
         if ($available && $item === null) {
-            return;
+            $payload['event_type'] = 'unpublished';
         }
 
         $dedupe_key = 'bombyx_source_event_'.md5(wp_json_encode($payload));
