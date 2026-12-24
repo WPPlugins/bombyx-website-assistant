@@ -24,9 +24,9 @@
     var BOMBYX_SIDECAR_WIDTH = 'clamp(420px, 32vw, 560px)';
     var BOMBYX_FEEDBACK_MIN_DETAIL_LENGTH = 8;
     var feedbackIssueChoices = [
-        {key: 'did_not_know', label: "You didn't know the answer."},
-        {key: 'not_factually_correct', label: 'Not factually correct.'},
-        {key: 'did_not_follow_instructions', label: "You didn't follow instructions."}
+        {key: 'did_not_know', label: "You didn't know the answer"},
+        {key: 'not_factually_correct', label: 'The information is wrong'},
+        {key: 'did_not_follow_instructions', label: "You didn't do what I asked"}
     ];
     var assistantUnavailableMessage = 'Oops, this bot is struggling right now. Please wait a few moments and try again.';
 
@@ -974,6 +974,7 @@
             isPanelOpen: isPanelOpen,
             setPanelOpen: setPanelOpen,
             feedbackMetaForStoredMessage: feedbackMetaForStoredMessage,
+            feedbackControls: feedbackControls,
             feedbackPayload: feedbackPayload,
             feedbackIssueChoices: feedbackIssueChoices,
             normalizeFeedbackRating: normalizeFeedbackRating,
@@ -1019,7 +1020,7 @@
         good.textContent = '👍';
         good.innerHTML = feedbackIcon('up', false);
         good.dataset.selectedIcon = feedbackIcon('up', true);
-        good.setAttribute('aria-label', 'Mark this answer as helpful');
+        good.setAttribute('aria-label', 'Helpful');
         good.setAttribute('aria-pressed', 'false');
         good.title = 'Helpful';
 
@@ -1029,9 +1030,9 @@
         weak.textContent = '👎';
         weak.innerHTML = feedbackIcon('down', false);
         weak.dataset.selectedIcon = feedbackIcon('down', true);
-        weak.setAttribute('aria-label', 'Suggest an improvement for this answer');
+        weak.setAttribute('aria-label', 'Not helpful');
         weak.setAttribute('aria-pressed', 'false');
-        weak.title = 'Needs work';
+        weak.title = 'Not helpful';
 
         function syncButtons() {
             good.disabled = busy;
@@ -1165,8 +1166,8 @@
             }).catch(function () {
                 setRatingState(previousRating, previousHasDetail);
             });
-            var card = feedbackCard(meta, wrap, good, weak);
-            wrap.insertAdjacentElement('afterend', card);
+            var card = feedbackCard(meta, wrap, weak);
+            wrap.parentNode.appendChild(card);
             if (meta && typeof meta.onFeedbackOpen === 'function') {
                 meta.onFeedbackOpen(card);
             }
@@ -1190,31 +1191,30 @@
         });
     }
 
-    function feedbackCard(meta, feedbackWrap, goodButton, weakButton) {
+    function feedbackCard(meta, feedbackWrap, weakButton) {
+        var idSuffix = text(meta && meta.messageId ? meta.messageId : Date.now());
+
         var card = document.createElement('div');
         card.className = 'bombyx-assistant__feedback-card';
         card.setAttribute('role', 'group');
-        card.setAttribute('aria-label', 'Answer feedback details');
 
         var header = document.createElement('div');
         header.className = 'bombyx-assistant__feedback-card-header';
 
-        var title = document.createElement('p');
+        var title = document.createElement('label');
         title.className = 'bombyx-assistant__feedback-card-title';
-        title.textContent = 'What did I get wrong?';
+        title.id = 'bombyx-feedback-title-' + idSuffix;
+        title.textContent = 'What went wrong?';
+        card.setAttribute('aria-labelledby', title.id);
 
         var close = document.createElement('button');
         close.type = 'button';
         close.className = 'bombyx-assistant__feedback-card-close';
         close.appendChild(iconSvg('x'));
-        close.setAttribute('aria-label', 'Close feedback options');
+        close.setAttribute('aria-label', 'Close without sending');
 
         header.appendChild(title);
         header.appendChild(close);
-
-        var description = document.createElement('p');
-        description.className = 'bombyx-assistant__feedback-card-description';
-        description.textContent = 'Tell the team what needs fixing.';
 
         var choices = document.createElement('div');
         choices.className = 'bombyx-assistant__feedback-card-options';
@@ -1222,133 +1222,67 @@
         var otherButton = document.createElement('button');
         otherButton.type = 'button';
         otherButton.className = 'bombyx-assistant__feedback-card-option';
-        otherButton.textContent = 'Other';
+        otherButton.textContent = 'Something else';
 
         var field = document.createElement('div');
         field.className = 'bombyx-assistant__feedback-card-other';
         field.hidden = true;
 
-        var labelText = document.createElement('label');
-        labelText.className = 'bombyx-assistant__feedback-card-label';
-        labelText.textContent = 'Describe the issue';
+        var error = document.createElement('p');
+        error.className = 'bombyx-assistant__feedback-card-error';
+        error.id = 'bombyx-feedback-error-' + idSuffix;
+        error.setAttribute('role', 'alert');
+        error.hidden = true;
 
         var textarea = document.createElement('textarea');
         textarea.className = 'bombyx-assistant__feedback-card-textarea';
-        textarea.id = 'bombyx-feedback-other-' + text(meta && meta.messageId ? meta.messageId : Date.now());
+        textarea.id = 'bombyx-feedback-other-' + idSuffix;
         textarea.rows = 3;
         textarea.maxLength = 4000;
-        labelText.setAttribute('for', textarea.id);
+        textarea.setAttribute('aria-describedby', error.id);
 
         var submit = document.createElement('button');
         submit.type = 'button';
         submit.className = 'bombyx-assistant__feedback-card-submit';
-        submit.textContent = 'Submit';
-
-        var error = document.createElement('p');
-        error.className = 'bombyx-assistant__feedback-card-error';
-        error.hidden = true;
-
-        var status = document.createElement('p');
-        status.className = 'bombyx-assistant__feedback-card-status';
-        status.setAttribute('role', 'status');
-        status.hidden = true;
-        var closeTimer = null;
-        var removeTimer = null;
-        var summaryWritten = false;
+        submit.textContent = 'Send';
 
         function setBusy(busy) {
+            card.setAttribute('aria-busy', busy ? 'true' : 'false');
             card.querySelectorAll('button, textarea').forEach(function (control) {
                 control.disabled = !!busy;
             });
         }
 
-        function feedbackIssueLabel(details) {
-            return text(details && details.feedback_issue_label).trim() || 'Other';
-        }
-
-        function feedbackSummary(details, suggestedAnswer, sent) {
-            if (!sent) {
-                return 'Feedback closed without sending.';
-            }
-
-            if (!details || !details.feedback_issue) {
-                return 'Feedback sent. The site owner will review it.';
-            }
-
-            var issue = feedbackIssueLabel(details);
-            var note = text(suggestedAnswer).trim();
-            var selected = issue === 'Other' && note
-                ? 'Other: "' + note + '"'
-                : issue;
-            var separator = /[.!?]$/.test(selected) ? ' ' : '. ';
-
-            return 'Feedback sent: thumbs down - ' + selected + separator + 'The site owner will review it.';
-        }
-
-        function appendFeedbackSummary(details, suggestedAnswer, sent) {
-            if (summaryWritten || !card.parentNode) {
-                return;
-            }
-            summaryWritten = true;
-            clearFeedbackSummaries(card.parentNode);
-
-            var summary = document.createElement('div');
-            summary.className = 'bombyx-assistant__feedback-summary';
-            summary.textContent = feedbackSummary(details, suggestedAnswer, sent);
-            card.insertAdjacentElement('afterend', summary);
-            if (typeof summary.scrollIntoView === 'function') {
-                summary.scrollIntoView({block: 'end'});
-            }
-        }
-
-        function clearFeedbackTimers() {
-            if (closeTimer) {
-                window.clearTimeout(closeTimer);
-                closeTimer = null;
-            }
-            if (removeTimer) {
-                window.clearTimeout(removeTimer);
-                removeTimer = null;
-            }
-        }
-
-        function dismissCard() {
-            clearFeedbackTimers();
+        function removeCard() {
             if (!card.isConnected) {
                 return;
             }
-
             if (typeof card.__bombyxReleaseFeedbackScroll === 'function') {
                 card.__bombyxReleaseFeedbackScroll();
             }
-
-            card.classList.add('bombyx-assistant__feedback-card--dismissing');
-            removeTimer = window.setTimeout(function () {
-                card.remove();
-                if (meta && typeof meta.onFeedbackClose === 'function') {
-                    meta.onFeedbackClose(card);
-                }
-            }, 240);
+            card.remove();
+            if (meta && typeof meta.onFeedbackClose === 'function') {
+                meta.onFeedbackClose(card);
+            }
         }
 
-        function scheduleAutoDismiss() {
-            clearFeedbackTimers();
-            closeTimer = window.setTimeout(dismissCard, 5000);
-        }
-
-        function showError(message) {
-            error.textContent = message || 'Feedback could not be saved right now.';
+        function showError(message, inField) {
+            error.textContent = message;
             error.hidden = false;
-            status.hidden = true;
-            textarea.setAttribute('aria-invalid', 'true');
+            if (inField) {
+                textarea.setAttribute('aria-invalid', 'true');
+                textarea.focus();
+            }
             scrollFeedbackCardIntoView(card);
         }
 
-        function showSuccess(message, details, suggestedAnswer) {
+        function clearError() {
             error.hidden = true;
-            status.textContent = message || 'Thanks. The team can review this feedback.';
-            status.hidden = false;
-            card.classList.add('bombyx-assistant__feedback-card--saved');
+            error.textContent = '';
+            textarea.removeAttribute('aria-invalid');
+        }
+
+        function showSuccess() {
             if (feedbackWrap) {
                 feedbackWrap.classList.add('bombyx-assistant__feedback--saved');
             }
@@ -1358,17 +1292,25 @@
                     meta.__bombyxSetFeedbackState('down', true);
                 }
             }
-            setBusy(true);
-            close.disabled = false;
-            appendFeedbackSummary(details, suggestedAnswer, true);
-            scheduleAutoDismiss();
-            scrollFeedbackCardIntoView(card);
+            if (!card.isConnected) {
+                return;
+            }
+
+            clearFeedbackSummaries(card.parentNode);
+            var summary = document.createElement('p');
+            summary.className = 'bombyx-assistant__feedback-summary';
+            summary.setAttribute('role', 'status');
+            summary.tabIndex = -1;
+            summary.textContent = 'Thanks. The team will review this answer.';
+            card.insertAdjacentElement('afterend', summary);
+            removeCard();
+            summary.focus({preventScroll: true});
+            summary.scrollIntoView({block: 'nearest'});
         }
 
-        function submitIssue(details, suggestedAnswer) {
+        function submitIssue(details, suggestedAnswer, control) {
             setBusy(true);
-            error.hidden = true;
-            textarea.removeAttribute('aria-invalid');
+            clearError();
 
             var initialDownvote = meta && meta.__bombyxInitialDownvotePromise
                 ? meta.__bombyxInitialDownvotePromise.catch(function () {
@@ -1377,15 +1319,25 @@
                 : Promise.resolve(null);
 
             initialDownvote.then(function () {
-                return sendFeedback(meta, 'down', suggestedAnswer || '', details);
-            }).then(function () {
-                showSuccess(details && details.feedback_issue === 'other'
-                    ? 'Thanks. The site owner can review your suggestion.'
-                    : 'Thanks. The team can review this feedback.', details, suggestedAnswer);
-            }).catch(function (requestError) {
+                return sendFeedback(meta, 'down', suggestedAnswer, details);
+            }).then(showSuccess, function () {
                 setBusy(false);
-                showError(requestError && requestError.message ? requestError.message : null);
+                showError("That didn't send. Please try again.");
+                control.focus();
             });
+        }
+
+        function submitWrittenIssue() {
+            var suggestedAnswer = textarea.value.trim();
+            // Count the way the server does: one space per gap, one per character.
+            if (Array.from(suggestedAnswer.replace(/\s+/g, ' ')).length < BOMBYX_FEEDBACK_MIN_DETAIL_LENGTH) {
+                showError(suggestedAnswer ? 'Please add a few more words.' : 'Please write what went wrong.', true);
+                return;
+            }
+            submitIssue({
+                feedback_issue: 'other',
+                feedback_issue_label: 'Something else'
+            }, suggestedAnswer, submit);
         }
 
         feedbackIssueChoices.forEach(function (choice) {
@@ -1397,70 +1349,52 @@
                 submitIssue({
                     feedback_issue: choice.key,
                     feedback_issue_label: choice.label
-                }, '');
+                }, '', button);
             });
             choices.appendChild(button);
         });
 
         otherButton.addEventListener('click', function () {
+            clearError();
+            choices.hidden = true;
             field.hidden = false;
-            otherButton.setAttribute('aria-expanded', 'true');
+            title.htmlFor = textarea.id;
             textarea.focus();
             scrollFeedbackCardIntoView(card);
         });
 
-        submit.addEventListener('click', function () {
-            var suggestedAnswer = textarea.value.trim();
-            if (!suggestedAnswer) {
-                showError('Please describe what needs fixing.');
-                return;
+        submit.addEventListener('click', submitWrittenIssue);
+
+        textarea.addEventListener('input', clearError);
+        textarea.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+                event.preventDefault();
+                submitWrittenIssue();
             }
-            if (suggestedAnswer.length < BOMBYX_FEEDBACK_MIN_DETAIL_LENGTH) {
-                showError('Please describe the better answer in at least ' + BOMBYX_FEEDBACK_MIN_DETAIL_LENGTH + ' characters.');
-                return;
-            }
-            submitIssue({
-                feedback_issue: 'other',
-                feedback_issue_label: 'Other'
-            }, suggestedAnswer);
         });
 
         close.addEventListener('click', function () {
-            if (!card.classList.contains('bombyx-assistant__feedback-card--saved')) {
-                var initialDownvoteStatus = meta && meta.__bombyxInitialDownvoteStatus;
-                if (initialDownvoteStatus === 'pending' || initialDownvoteStatus === 'saved') {
-                    if (meta && typeof meta.__bombyxClearBlankDownvote === 'function') {
-                        setBusy(true);
-                        meta.__bombyxClearBlankDownvote().finally(function () {
-                            dismissCard();
-                        });
-                        return;
-                    }
-                }
+            var initialDownvoteStatus = meta && meta.__bombyxInitialDownvoteStatus;
+            var clearDownvote = (initialDownvoteStatus === 'pending' || initialDownvoteStatus === 'saved')
+                && typeof meta.__bombyxClearBlankDownvote === 'function';
 
-                if (goodButton) {
-                    goodButton.disabled = false;
-                }
+            setBusy(true);
+            (clearDownvote ? meta.__bombyxClearBlankDownvote() : Promise.resolve(null)).finally(function () {
+                removeCard();
                 if (weakButton) {
-                    weakButton.disabled = false;
-                    weakButton.setAttribute('aria-pressed', 'false');
-                    weakButton.innerHTML = feedbackIcon('down', false);
+                    weakButton.focus();
                 }
-            }
-            dismissCard();
+            });
         });
 
         choices.appendChild(otherButton);
-        field.appendChild(labelText);
         field.appendChild(textarea);
         field.appendChild(submit);
 
         card.appendChild(header);
-        card.appendChild(description);
         card.appendChild(choices);
         card.appendChild(field);
         card.appendChild(error);
-        card.appendChild(status);
 
         return card;
     }
